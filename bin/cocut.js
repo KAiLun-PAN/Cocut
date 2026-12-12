@@ -139,7 +139,7 @@ async function main() {
       console.log(JSON.stringify(await installDesktop(mediaRoot, true), null, 2))
       return true
     }
-    const { studio: running, legacy } = await studioStatus(mediaRoot)
+    const { studio: running, studioVersion, legacy } = await studioStatus(mediaRoot)
     if (legacy)
       throw Error(
         'An older Studio is running in this directory. Save your edits and restart it to use --app.'
@@ -151,7 +151,11 @@ async function main() {
     const result = await installDesktop(mediaRoot)
     console.log('可剪 Cocut  ' + result.appUri)
     console.log('打开 Codex 中的可剪插件。如果插件尚未出现，重新连接 Codex。')
-    if (running) console.log('已连接这个素材目录中运行的剪辑台。')
+    if (running) {
+      console.log('已连接这个素材目录中运行的剪辑台。')
+      if (studioVersion !== result.version)
+        console.warn('运行中的剪辑台与插件版本不同，保存草稿并重启剪辑台后可使用新版功能。')
+    }
     return running
   }
   if (command === 'montage' || (command === 'studio' && rest.length)) {

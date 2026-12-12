@@ -16,7 +16,7 @@ The installer adds a local marketplace named `cocut-local` and installs `cocut@c
 - For an existing Studio with the current version, run `cocut install codex --app --root "$PWD"` after a global install. An older Studio must be restarted to load the matching UI and routes. Use `cocut studio --app --resume <project-uuid>` after stopping it to open a saved project.
 - To stay in an existing conversation, ask Codex to call `swarm_studio` there. Opening the plugin directly uses the [global entrypoint’s own thread](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#global-entrypoint). Reconnect Codex after installation and check Device access for loopback network permission.
 - **Codex 全屏** in the connected browser uses the [desktop deep link](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#deep-links). It carries a project UUID and a single-use handle. Text and validated references stay in Studio memory for up to two minutes. Only the embedded editor can claim them. A changed project, version, or stale reference invalidates the request. Apply unsaved edits first. The original text remains in the browser if the launch is blocked or the host lacks draft support.
-- Use `cocut doctor --app` from the same folder to inspect the installed version, binding and Studio status. `lastConnection` records the most recent embedded editor handshake since Studio started. It reports whether the host advertised context and unsent drafts and whether it initialized in fullscreen. It contains no prompt, path or selection. It cannot confirm that the tab is still open or that the native composer rendered a chip.
+- Use `cocut doctor --app` from the same folder to inspect the installed version, binding and Studio status. `lastConnection` records the most recent embedded editor handshake since Studio started. It reports whether the host advertised context and unsent drafts and whether it initialized in fullscreen. The optional `lastSelection` and `lastDraft` fields record the time and reference count for the last acknowledged nonempty selection and unsent draft respectively. Counts reset on a new connection. These local diagnostics contain no prompt, path or selection content. Compare `studioVersion` with `plugin` to spot a running older editor. It cannot confirm that the tab is still open or that the native composer rendered a chip.
 - The installer, stdio transport and protocol have automated coverage. Native menus, attachments and navigation depend on the desktop build. If the editor is unavailable, open the local Studio URL and ask a connected host to read `swarm_selection`.
 
 To remove this plugin and its dedicated marketplace, run the following. Existing standalone MCP registrations and media stay in place.
@@ -123,7 +123,31 @@ The `picture` and `music` roles can submit placements concurrently with the four
 
 `at` is the first output frame. `from` is the first frame in the placed media, measured at the project rate. `frames` is a positive duration in frames. A private project copy pins the revision. Use `v2` or `v3` for pictures, with `fit` of `cover`, `contain` or `pip`. For `pip`, set `scale` from 0.1 to 1 and `x`, `y` from 0 to 1 within remaining space. Audio uses `a2` or `a3` and linear `gain` from 0 to 2. The optional `follow` flag ties a layer to the source frame under its start during interactive reordering. A track cannot overlap itself. A plan accepts at most 64 secondary placements. To edit the primary directly, supply `overrides.primary` with an ordered list of `{id,from,to}` in source frames, excluding `to`. Optional `gain` applies to that clip's original audio.
 
-The standalone CLI bridge is enabled by `cocut studio`. Without `--connect` a stdio server owns its own board. Browser WebMCP inspection is read-only. See the [Studio guide](studio.md) for interactive editing and code updates.
+The standalone CLI bridge is enabled by `cocut studio`. Without `--connect` a stdio server owns its own board. See the [Studio guide](studio.md) for interactive editing and code updates.
+
+### Changing an existing placement
+
+Read the selected clip and the current timeline before calling `swarm_propose`. In the bundled multitrack sample, the intro spans frames 0–77 at 24 fps. To play the chime 12 frames before the end of the intro, move its existing A3 placement to frame 66. Use the actual project ID and saved version.
+
+~~~json
+{
+  "project": "<project UUID>",
+  "baseVersion": 1,
+  "patch": {"role": "music", "adjust": [{"id": "bell", "at": 66}]}
+}
+~~~
+
+Use `picture` on V2/V3 and `music` on A2/A3. Each adjustment takes a clip ID and at least one changed field. Timing fields are `at`, `from` and `frames`. Video accepts opacity from 0 to 1 and audio accepts linear gain from 0 to 2. A role can add layers and adjust existing placements in one patch. Replacing a role replaces its entire patch on the saved base. Include all changes that should remain and provide the latest `replaceRevision`. Studio keeps up to 32 proposal steps in memory. Undo and redo each advance the revision. Re-read the board before rendering.
+
+### Editing the active browser draft
+
+In a browser exposing WebMCP tools, read `cocut_selection` to obtain live references and `cocut_timeline` to inspect the draft. A ready project with referenced placements can return an `editable` list and a one-use `previewKey`. Use the key in that same tab with `cocut_preview`.
+
+~~~json
+{"previewKey":"<key from cocut_selection>","adjust":[{"id":"bell","at":66}]}
+~~~
+
+Only referenced clips are eligible. Up to eight changes share a single undo step. A stale key, an unreferenced clip or a collision rejects the batch. On failure inspect the current draft before attempting another edit. No export, model call or source execution occurs. Confirm the changes in Studio with **应用修改** to create a saved version. Browser tools operate independently of the native composer. See the [browser tool tests](../test/context.test.js).
 
 ## Replay movie
 

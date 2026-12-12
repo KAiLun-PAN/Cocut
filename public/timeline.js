@@ -9,6 +9,7 @@ import {
   cutAt,
   primaryOf,
   adjustClip,
+  placementGrip,
   snap,
 } from './multitrack.js'
 import { cueReference } from './references.js'
@@ -30,6 +31,7 @@ export function timeline({
   cursor,
   api,
   isCut,
+  canStepProposal,
   mark,
   tab,
   toast,
@@ -75,8 +77,13 @@ export function timeline({
   ]
   function buttons() {
     const off = !enabled()
-    $('undo').disabled = off || !undo.length
-    $('redo').disabled = off || !redo.length
+    const shared = !undo.length && !redo.length && canStepProposal()
+    const back = shared && get().proposalUndo,
+      forward = shared && get().proposalRedo
+    $('undo').disabled = off || (!undo.length && !back)
+    $('redo').disabled = off || (!redo.length && !forward)
+    $('undo').title = back ? '撤销上一次协作提案 ⌘Z' : '撤销 ⌘Z'
+    $('redo').title = forward ? '重做协作提案 ⇧⌘Z' : '重做 ⇧⌘Z'
     $('blade').disabled = off
     $('erase').disabled = $('duplicate').disabled = off || !active()
     $('magnet').setAttribute('aria-pressed', String(snapping))
@@ -152,7 +159,7 @@ export function timeline({
         toast(e.message)
       }
     }
-  async function apply(opt, id, t = cursor(), type = 'edit') {
+  async function apply(opt, id, t = cursor(), type = 'edit', check) {
     if (!enabled() || busy) throw Error('请等当前编辑完成')
     const prev = remember(),
       job = get()
@@ -161,6 +168,7 @@ export function timeline({
     $('movie').pause()
     try {
       const data = await api('preview', { options: opt, version: job.version })
+      check?.()
       if (get() !== job) return
       if (type === 'undo') {
         redo.push(prev)
@@ -175,10 +183,16 @@ export function timeline({
       }
       selected = id
       mark(opt, data, Math.min(t, (data.frames - 1) / fps()), type)
-      if (type === 'sync' && !selected) {
-        highlight()
-        inspect()
-      } else select(active(), !!selected && type !== 'sync' && type !== 'settings')
+      const restoring = type === 'undo' || type === 'redo'
+      if (type === 'sync' || type === 'assistant' || restoring) {
+        if (selected || restoring) select(active(), false, { keepReferences: true })
+        else {
+          bin.choose(get().selection, { keepReferences: true })
+          highlight()
+          inspect()
+        }
+      } else select(active(), !!selected && type !== 'settings')
+      if (restoring) toast(type === 'undo' ? '已撤销' : '已重做')
       if (type === 'edit' && opt.layers?.length < prev.opt.layers?.length && !id)
         toast('已移除 ' + (prev.opt.layers.length - opt.layers.length) + ' 个附加片段，可撤销')
     } finally {
@@ -766,13 +780,25 @@ export function timeline({
     )
   }
 
+  async function stepProposal(direction) {
+    if (!enabled() || busy || !canStepProposal()) return
+    const { id, version, revision } = get()
+    busy = true
+    try {
+      await api('proposal-history', { direction, version, revision }, id)
+    } finally {
+      busy = false
+    }
+  }
   $('undo').onclick = safe(() => {
     const old = undo.at(-1)
     if (old) return apply(old.opt, old.selected, old.time, 'undo')
+    if (get().proposalUndo) return stepProposal('undo')
   })
   $('redo').onclick = safe(() => {
     const old = redo.at(-1)
     if (old) return apply(old.opt, old.selected, old.time, 'redo')
+    if (get().proposalRedo) return stepProposal('redo')
   })
   $('magnet').onclick = () => {
     snapping = !snapping
@@ -827,6 +853,70 @@ export function timeline({
     } else inspect()
     if (invalid.size) toast('新版长度或音轨有变，已保留原片段。可在属性中缩短后切换版本。')
   }
+  // Animate the actual placed elements between two accepted proposal states.
+  // These dimensions share the same coordinate space as manual trimming.
+  function reconcile(before) {
+    const next = draft()
+    if (!before || !next || !isCut() || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const added = []
+    for (const clip of next.layers || []) {
+      const old = before.layers?.find((c) => c.id === clip.id)
+      if (!old) {
+        added.push(clip)
+        continue
+      }
+      const grip = placementGrip(old, clip)
+      if (grip === null) continue
+      const lane = $(clip.track)
+      const block = [...lane.children].find((node) => node.dataset.clip === clip.id)
+      if (!block || !lane.offsetWidth) continue
+      const pointer = put(lane, 'span', 'pointer editGrip')
+      pointer.setAttribute('aria-hidden', 'true')
+      pointer.innerHTML = '<svg><use href="#cursor"/></svg>'
+      const tone = clip.track[0] === 'v' ? '#ffad75' : '#79dbf2'
+      pointer.style.setProperty('--tone', tone)
+      // Audio rows can be shorter than the pointer. Paint in viewport space
+      // so the tip still hits the waveform without clipping the two wings.
+      const rect = lane.getBoundingClientRect()
+      pointer.style.top = rect.y + rect.height * 0.3 + 'px'
+      const pct = (value, total) => (100 * value) / total + '%'
+      const position = (c, n) => ({ left: pct(c.at, n), width: pct(c.frames, n) })
+      const tip = (c, n) => rect.x + (rect.width * (c.at + grip * c.frames)) / n + 'px'
+      const start = tip(old, before.frames),
+        end = tip(clip, next.frames)
+      const timing = { duration: 880, easing: 'linear' }
+      const easing = 'cubic-bezier(.5,.08,.2,1)'
+      const move = block.animate(
+        [
+          { ...position(old, before.frames), offset: 0 },
+          { ...position(old, before.frames), offset: 0.16, easing, boxShadow: 'inset 0 0 0 2px ' + tone },
+          { ...position(clip, next.frames), offset: 0.83, boxShadow: 'inset 0 0 0 2px ' + tone },
+          { ...position(clip, next.frames) },
+        ],
+        timing
+      )
+      const cursor = pointer.animate(
+        [
+          { left: start, opacity: 0, transform: 'translate(8px, -5px)' },
+          { left: start, opacity: 1, transform: 'none', offset: 0.16, easing },
+          { left: end, opacity: 1, transform: 'none', offset: 0.83 },
+          { left: end, opacity: 0, transform: 'translate(5px, -6px)' },
+        ],
+        timing
+      )
+      const finish = () => {
+        cursor.cancel()
+        pointer.remove()
+        block.removeEventListener('pointerdown', interrupt)
+        $('rail').removeEventListener('scroll', interrupt)
+      }
+      const interrupt = () => move.finish()
+      block.addEventListener('pointerdown', interrupt, { once: true })
+      $('rail').addEventListener('scroll', interrupt, { once: true })
+      move.onfinish = move.oncancel = finish
+    }
+    deliver(added)
+  }
   function deliver(layers = []) {
     if (!layers?.length || !draft() || matchMedia('(prefers-reduced-motion: reduce)').matches) return
     for (const [i, layer] of layers.entries()) {
@@ -836,7 +926,7 @@ export function timeline({
       if (!origin || !item || !target) continue
       const a = origin.getBoundingClientRect(),
         b = target.getBoundingClientRect()
-      if (!b.width) continue
+      if (!b.width || !a.width || !a.height) continue
       const width = Math.max(20, (b.width * layer.frames) / draft().frames)
       const x = b.x + (b.width * layer.at) / draft().frames
       const flight = put(document.body, 'div', 'materialFlight')
@@ -855,6 +945,10 @@ export function timeline({
         fill: 'none',
         easing: 'linear',
       }
+      const placed = [...target.children].find((node) => node.dataset.clip === layer.id)
+      placed?.animate([{ visibility: 'hidden' }, { visibility: 'hidden' }], {
+        duration: timing.delay + timing.duration * 0.87,
+      })
       const anim = flight.animate(
         [
           { ...source, visibility: 'visible' },
@@ -868,6 +962,12 @@ export function timeline({
     }
   }
   return {
+    async preview(layers, at, check) {
+      const before = draft()
+      await apply({ ...options(), layers }, selected, at / fps(), 'assistant', check)
+      reconcile(before)
+      toast('已更新选中片段 · 可撤销，应用后另存新版')
+    },
     revise: (opt) => apply(opt, selected, cursor(), 'settings'),
     rememberText,
     draw,
@@ -877,6 +977,7 @@ export function timeline({
     chooseAsset,
     chooseCaption,
     reset,
+    reconcile,
     deliver,
     updated: safe(updated),
     add: safe(add),

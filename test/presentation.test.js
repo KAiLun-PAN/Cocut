@@ -196,3 +196,61 @@ test('audio synthesis shares sample-exact output and camera metadata follows dis
     assert.deepEqual(displaySize({ ...v, ...info }), { width: 1080, height: 1920 })
   assert.deepEqual(displaySize({ ...v, tags: { rotate: '180' } }), v)
 })
+
+test('a one-frame gap between full panels and cover clips never flashes the speaker', () => {
+  const clip = { at: 0, frames: 90, track: 'v2', fit: 'cover' }
+  const settings = {
+    style: 'studio',
+    art: [{ cue: 1, kind: 'checklist', title: '核对', lines: ['内容'], seconds: 2 }],
+  }
+  const make = (layers) => {
+    const edit = {
+      rate: '30/1',
+      duration: 9,
+      frames: 270,
+      captions: [cue(1, 3.02, 4.95, '核对内容')],
+      layers,
+    }
+    edit.storyboard = storyboard(edit, settings)
+    return edit
+  }
+  const edit = make([clip, { ...clip, at: 151 }])
+  const plain = make([])
+  assert.equal(edit.storyboard.scenes[0].start, 3.02)
+  assert.deepEqual(edit.storyboard.sounds, plain.storyboard.sounds)
+  assert.deepEqual(edit.captions, plain.captions)
+  const alpha = (edit, t) => {
+    const image = createCanvas(180, 320)
+    drawTitles(image.getContext('2d'), t, 180, 320, edit)
+    return image.data()[3]
+  }
+  for (const frame of [90, 91, 92, 149, 150]) assert.equal(alpha(edit, frame / 30), 255)
+  for (const frame of [89, 151]) assert.equal(alpha(edit, frame / 30), 0)
+  for (const props of [
+    { frames: 88 },
+    { opacity: 0.6 },
+    { fit: 'pip' },
+    { fit: 'contain' },
+    { track: 'a3' },
+  ])
+    assert.equal(alpha(make([{ ...clip, ...props }]), 3), 0)
+  const frames = [...overlayFrames(edit, { fps: 30 }, 64, 96)]
+  assert.equal(frames[90][3], 255)
+  // The title must already be readable, not an empty black frame.
+  const hasInk = (frame) => frame.some((v, i) => i % 4 === 0 && v > 128)
+  assert.ok(hasInk(frames[90]))
+  assert.ok(hasInk(frames[150]))
+  assert.equal(frames[150][3], 255)
+  for (const [title, solid] of [
+    ['7天', true],
+    ['7days', true],
+    ['7次', false],
+  ]) {
+    const metric = { ...edit }
+    metric.storyboard = storyboard(metric, { ...settings, art: [{ cue: 1, kind: 'metric', title }] })
+    assert.equal(alpha(metric, 3), solid ? 255 : 0)
+  }
+  const cards = { ...edit, layers: [], captions: [...edit.captions, cue(2, 5.035, 7, '第二张')] }
+  cards.storyboard = storyboard(cards, { ...settings, art: [...settings.art, { cue: 2, kind: 'quote' }] })
+  for (const f of [150, 151, 152]) assert.equal(alpha(cards, f / 30), 255)
+})

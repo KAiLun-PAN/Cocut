@@ -604,6 +604,13 @@ body.editView:not(.showtime) #tracks {
     animation: none;
   }
 }
+.pointer.editGrip {
+  position: fixed;
+  z-index: 6;
+  pointer-events: none;
+  transform-origin: 0 0;
+  transition: none;
+}
 .materialFlight {
   z-index: 24;
   position: fixed;

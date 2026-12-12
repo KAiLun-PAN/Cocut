@@ -12,15 +12,20 @@ function make(parent, tag, cls, text) {
 // tab cannot push messages into an arbitrary desktop conversation.
 function embedded(onMessage) {
   if (window === window.parent || !/\/embed-[0-9a-f]{36}\.html$/.test(location.pathname)) return
-  let channel
+  let channel, deferred
   window.addEventListener('message', function connect(event) {
     if (event.source !== window.parent || event.data !== 'cocut:connect' || !event.ports[0]) return
     window.removeEventListener('message', connect)
     channel = event.ports[0]
     channel.onmessage = ({ data }) => onMessage(data)
     channel.postMessage({ type: 'ready' })
+    if (deferred) channel.postMessage(deferred)
+    deferred = undefined
   })
-  return (message) => channel?.postMessage(message)
+  return (message) => {
+    if (channel) channel.postMessage(message)
+    else if (message.type === 'context') deferred = message
+  }
 }
 
 export function composer({ read, bin, api, toast, reveal }) {
@@ -36,10 +41,12 @@ export function composer({ read, bin, api, toast, reveal }) {
     pendingPin,
     handoff,
     capabilities,
+    connection,
     opening = 0,
     canPin = false,
     index = [],
-    active = null,
+    live = [],
+    restoredContext,
     pinned = [],
     options = [],
     pos = 0,
@@ -47,6 +54,10 @@ export function composer({ read, bin, api, toast, reveal }) {
     sending = false,
     last = ''
   const host = embedded((event) => {
+    if (event?.type === 'restore' && !last) {
+      restoredContext = event.refs
+      restore()
+    }
     if (event?.type === 'handoff') {
       handoff = event
       receiveDraft()
@@ -57,15 +68,26 @@ export function composer({ read, bin, api, toast, reveal }) {
       reportConnection()
       paint()
     }
+    if (event?.type === 'accepted' && connection) {
+      const { kind, count } = event
+      const id = project
+      connection = connection.then(async (connectionId) => {
+        if (connectionId) await api('desktop-accepted', { connectionId, kind, count }, id).catch(() => {})
+        return connectionId
+      })
+    }
     if (event?.type === 'error') {
-      pendingPin = null
+      // A failed draft may already have cleared the host's temporary context.
+      // Re-clicking the same clip must be able to attach it again.
+      last = ''
+      if (event.action !== 'context') pendingPin = null
       paint()
       toast(event.message)
     }
-    if (event?.type === 'pinned') {
+    if (event?.type === 'pinned' && pendingPin) {
       // Keep any later selection if the user clicked again during the host round trip.
       if (pendingPin === JSON.stringify(rows().map(attachment))) {
-        active = null
+        live = []
         pinned = []
         last = '[]'
         sync()
@@ -76,8 +98,13 @@ export function composer({ read, bin, api, toast, reveal }) {
     }
     if (event?.type === 'removed') {
       // The host is authoritative when someone removes a chip in its composer.
+      if (
+        event.previous &&
+        JSON.stringify(rows().map((x) => attachment(x).text)) !== JSON.stringify(event.previous)
+      )
+        return
       const keep = new Set(event.keys)
-      if (!keep.has(active)) active = null
+      live = live.filter((key) => keep.has(key))
       pinned = pinned.filter((key) => keep.has(key))
       paint()
       last = JSON.stringify(rows().map(attachment))
@@ -93,17 +120,38 @@ export function composer({ read, bin, api, toast, reveal }) {
     if (focus && open) input.focus()
   }
   function rows() {
-    return [...new Set([...pinned, active])].map((k) => index.find((x) => x.key === k)).filter(Boolean)
+    return [...new Set([...pinned, ...live])].map((k) => index.find((x) => x.key === k)).filter(Boolean)
   }
   const selected = () => rows().map((x) => x.ref)
+  // Only restore attachments the host says still exist in this conversation.
+  // A local editor's selected clip isn't evidence of an attachment.
+  function restore() {
+    if (!restoredContext || !project || !index.length || read().state.status === 'working') return
+    const refs = restoredContext
+    restoredContext = undefined
+    if (last || read().dirty || pendingPin) return
+    live = refs.flatMap((ref) => {
+      const row = index.find((x) => x.key === referenceKey(ref))
+      return row &&
+        Object.keys(row.ref).length === Object.keys(ref).length &&
+        Object.entries(row.ref).every(([k, v]) => ref[k] === v)
+        ? [row.key]
+        : []
+    })
+    if (live.length === refs.length) last = JSON.stringify(rows().map(attachment))
+    else toast('部分引用已变化，请重新选择')
+    paint()
+    sync()
+  }
   function sync(selection) {
     const { state } = read()
     if (state.id && state.status !== 'working') {
-      const input = { selection, refs: selected(), version: state.version, revision: state.revision }
+      const { id, version, revision } = state
+      const input = { selection, refs: selected(), version, revision }
       writes = writes
-        .then(() => api('references', input, state.id))
+        .then(() => api('references', input, id))
         .catch((e) => {
-          if (project === state.id) toast(e.message)
+          if (project === id) toast(e.message)
         })
     }
     if (!host) return
@@ -134,8 +182,8 @@ export function composer({ read, bin, api, toast, reveal }) {
       if (!data.refs.length && !data.note) return
       const keys = data.refs.map(referenceKey)
       if (!keys.every((k) => index.some((row) => row.key === k))) throw Error('请重新选择引用')
-      active = null
-      pinned = keys
+      live = keys
+      pinned = []
       paint()
       if (canPin) {
         const content = rows().map(attachment)
@@ -154,7 +202,9 @@ export function composer({ read, bin, api, toast, reveal }) {
     if (!host || !project || !capabilities || !read().state.desktop) return
     const flags = capabilities
     capabilities = null
-    api('desktop-ready', flags, project).catch(() => {})
+    connection = api('desktop-ready', flags, project)
+      .then((r) => r.connectionId)
+      .catch(() => null)
   }
   function connected(flags) {
     if (host || !opening || Date.now() - opening > 120000) return
@@ -179,13 +229,14 @@ export function composer({ read, bin, api, toast, reveal }) {
       const restored = host
         ? []
         : (data.state.references || []).filter((ref) => !ref.unsaved).map(referenceKey)
-      active = restored.includes(chosen) ? chosen : null
-      pinned = restored.filter((k) => k !== active)
+      live = restored.includes(chosen) ? [chosen] : []
+      pinned = restored.filter((k) => k !== chosen)
+      pendingPin = null
       input.value = ''
       last = ''
       closeMenu()
-    } else if (version !== stamp && (active || pinned.length)) {
-      active = null
+    } else if (version !== stamp && (live.length || pinned.length)) {
+      live = []
       pinned = []
       sync()
       toast('剪辑版本已更新，请重新选择引用')
@@ -194,31 +245,36 @@ export function composer({ read, bin, api, toast, reveal }) {
     index = references(data)
     const valid = (key) => index.some((x) => x.key === key)
     pinned = pinned.filter(valid)
-    if (!valid(active)) active = null
+    live = live.filter(valid)
+    restore()
     paint()
     reportConnection()
     receiveDraft()
     if (!results.hidden) search()
   }
   function select(ref, event) {
+    // Updating a placed item in situ is not another click on it.
+    if (event?.keepReferences) {
+      refresh()
+      sync(ref)
+      return
+    }
     if (ref === undefined) {
       const was = JSON.stringify(selected())
       refresh()
       if (was !== JSON.stringify(selected())) sync()
       return
     }
-    if (
-      (event?.metaKey || event?.ctrlKey || event?.shiftKey) &&
-      active &&
-      !pinned.includes(active) &&
-      pinned.length < maxRefs - 1
-    )
-      pinned.push(active)
     const next = referenceKey(ref)
-    if (next && !pinned.includes(next) && pinned.length === maxRefs) {
-      active = null
-      toast('已固定 ' + maxRefs + ' 项，移除后可加新选区')
-    } else active = next
+    // Shift / Cmd / Ctrl extends a temporary selection. Only explicit @ picks
+    // survive a plain click elsewhere or Escape.
+    const extend = next && (event?.metaKey || event?.ctrlKey || event?.shiftKey)
+    if (!extend) live = []
+    if (next && !pinned.includes(next)) {
+      if (live.includes(next)) live = live.filter((key) => key !== next)
+      else if (pinned.length + live.length >= maxRefs) toast('一次最多引用 ' + maxRefs + ' 项')
+      else live.push(next)
+    }
     refresh()
     sync(ref)
   }
@@ -249,7 +305,7 @@ export function composer({ read, bin, api, toast, reveal }) {
   }
   function forget(key) {
     pinned = pinned.filter((k) => k !== key)
-    if (active === key) active = null
+    live = live.filter((k) => k !== key)
     paint()
     sync()
   }
@@ -303,10 +359,10 @@ export function composer({ read, bin, api, toast, reveal }) {
   }
   function choose(x) {
     if (!pinned.includes(x.key)) {
-      if (rows().length >= maxRefs && active !== x.key) return toast('一次最多引用 ' + maxRefs + ' 项')
+      if (rows().length >= maxRefs && !live.includes(x.key)) return toast('一次最多引用 ' + maxRefs + ' 项')
       pinned.push(x.key)
     }
-    if (active === x.key || pinned.length >= maxRefs) active = null
+    live = live.filter((k) => k !== x.key)
     if (start >= 0) input.setRangeText('', start, input.selectionStart, 'end')
     closeMenu()
     paint()
@@ -318,7 +374,7 @@ export function composer({ read, bin, api, toast, reveal }) {
     const hit = before.match(/[@＠]([^@\n＠]{0,64})$/u)
     if (!button && !hit) return closeMenu()
     start = hit ? hit.index : -1
-    const matches = searchRefs(index, hit?.[1] || '', active)
+    const matches = searchRefs(index, hit?.[1] || '', live.at(-1))
     options = matches.filter((x) => !pinned.includes(x.key))
     pos = 0
     results.replaceChildren()

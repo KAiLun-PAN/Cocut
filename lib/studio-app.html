@@ -64,7 +64,8 @@
       const waiting = document.getElementById('waiting'),
         info = document.getElementById('info'),
         external = document.getElementById('external')
-      const pending = new Map()
+      const pending = new Map(),
+        updates = new Set()
       let counter = 0,
         hostOrigin,
         hostCaps,
@@ -140,9 +141,9 @@
           send({ id, method, params })
         })
       }
-      function fail(message) {
+      function fail(message, action) {
         if (ready) {
-          port?.postMessage({ type: 'error', message })
+          port?.postMessage({ type: 'error', message, action })
           return
         }
         info.textContent = message
@@ -155,6 +156,7 @@
       function refKey(item) {
         try {
           const x = JSON.parse(item.text).cocut
+          if (!x?.asset) return null
           return x.cue != null
             ? 'caption/' + x.cue + '-' + x.at
             : x.clip
@@ -164,12 +166,38 @@
           return null
         }
       }
-      function update(content) {
-        if (!hostCaps?.updateModelContext?.text && !hostCaps?.experimental?.['openai/modelContext']) return
-        current = content
-        return call('ui/update-model-context', { content })
+      // A host may echo an earlier selection after a newer one has arrived.
+      // Distinguish those acknowledgements from user-initiated removals.
+      function remember(id) {
+        if (!id) return
+        updates.add(id)
+        if (updates.size > 64) updates.delete(updates.values().next().value)
       }
-      async function action(data) {
+      function changed(context) {
+        if (context && (!Array.isArray(context.content) || updates.has(context.updateId))) return
+        const content = context?.content || []
+        if (content.length > 8 || content.some((x) => x?.type !== 'text' || !refKey(x))) return
+        remember(context?.updateId)
+        if (!ready) {
+          current = content
+          return
+        }
+        if (!current.length || content.length >= current.length) return
+        const previous = current.map((item) => item.text)
+        if (content.some((item) => !previous.includes(item.text))) return
+        current = content
+        port.postMessage({ type: 'removed', keys: content.map(refKey), previous })
+      }
+      async function update(content) {
+        if (!hostCaps?.updateModelContext?.text && !hostCaps?.experimental?.['openai/modelContext']) return
+        const result = await call('ui/update-model-context', { content })
+        if (result?.isError) throw Error('Selection not accepted')
+        remember(result?._meta?.['openai/modelContext']?.updateId)
+        current = content
+        return true
+      }
+      async function action(data, sender) {
+        if (sender !== port) return
         if (data.type === 'ready') {
           ready = true
           port.postMessage({
@@ -180,6 +208,9 @@
             ),
             fullscreen,
           })
+          if (current.length && !requested) {
+            port.postMessage({ type: 'restore', refs: current.map((x) => JSON.parse(x.text).cocut) })
+          }
           deliverOpen()
           clearTimeout(timer)
           waiting.hidden = true
@@ -196,13 +227,15 @@
         )
           return
         if (type === 'context') {
-          await update(content)
+          if ((await update(content)) && sender === port && content.length)
+            sender.postMessage({ type: 'accepted', kind: 'selection', count: content.length })
         } else if (type === 'pin' && (content.length || note.trim())) {
           if (!hostCaps?.experimental?.['openai/message']) {
             fail('当前宿主支持跟随选区时，可在对话中直接提问。未发送任何内容。')
             return
           }
           if (current.length) await update([])
+          if (sender !== port) return
           try {
             const result = await call('ui/message', {
               role: 'user',
@@ -210,9 +243,11 @@
               _meta: { 'openai/message': { target: 'active', send: false } },
             })
             if (result?.isError) throw Error('Draft not accepted')
-            port.postMessage({ type: 'pinned' })
+            if (sender !== port) return
+            sender.postMessage({ type: 'accepted', kind: 'draft', count: content.length })
+            sender.postMessage({ type: 'pinned' })
           } catch {
-            fail('请检查当前对话草稿，未自动重试。')
+            if (sender === port) fail('请检查当前对话草稿，未自动重试。', type)
           }
         }
       }
@@ -240,13 +275,17 @@
         frame.referrerPolicy = 'no-referrer'
         frame.src = source.href
         frame.onload = () => {
+          ready = false
           const channel = new MessageChannel()
           port?.close()
           port = channel.port1
           port.onmessage = (event) => {
             queue = queue
-              .then(() => action(event.data))
-              .catch(() => fail('宿主没有接受选区，可在对话里用 @ 搜索可剪。'))
+              .then(() => action(event.data, channel.port1))
+              .catch(() => {
+                if (channel.port1 === port)
+                  fail('宿主没有接受选区，可在对话里用 @ 搜索可剪。', event.data?.type)
+              })
           }
           frame.contentWindow.postMessage('cocut:connect', source.origin, [channel.port2])
         }
@@ -282,17 +321,11 @@
           }
         } else if (method === 'ui/notifications/host-context-changed' && params) {
           fitHost(params)
-          if (!Object.hasOwn(params, 'openai/modelContext')) return
-          const context = params['openai/modelContext']
-          if (!current.length || (context && !context.content)) return
-          const keys = (context?.content || []).map(refKey).filter(Boolean)
-          const kept = current.filter((x) => keys.includes(refKey(x)))
-          if (kept.length !== current.length) {
-            current = kept
-            port?.postMessage({ type: 'removed', keys })
-          }
+          if (Object.hasOwn(params, 'openai/modelContext')) changed(params['openai/modelContext'])
         } else if (method === 'ui/resource-teardown') {
           port?.close()
+          port = undefined
+          ready = false
           clearTimeout(timer)
           frame?.remove()
           send({ id, result: {} })
@@ -300,12 +333,13 @@
       })
       call('ui/initialize', {
         protocolVersion: '2026-01-26',
-        appInfo: { name: 'cocut', version: '1.0.0' },
+        appInfo: { name: 'cocut', version: '__COCUT_VERSION__' },
         appCapabilities: { availableDisplayModes: ['fullscreen'] },
       })
         .then((result) => {
           hostCaps = result.hostCapabilities || {}
           fitHost(result.hostContext)
+          changed(result.hostContext?.['openai/modelContext'])
           send({ method: 'ui/notifications/initialized', params: {} })
         })
         .catch(() => fail('请从支持 MCP Apps 的客户端打开可剪。'))

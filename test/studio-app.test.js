@@ -15,7 +15,8 @@ const content = ['intro', 'end'].map((clip) =>
 async function harness({ messaging = true, decline = false, hostContext } = {}) {
   const requests = [],
     events = [],
-    editor = { postMessage: (m) => events.push(structuredClone(m)) }
+    accepted = [],
+    editor = { postMessage: (m) => (m.type === 'accepted' ? accepted : events).push(structuredClone(m)) }
   const origin = 'https://chat.example'
   let receive, resize, editorSrc
   const style = {}
@@ -31,7 +32,12 @@ async function harness({ messaging = true, decline = false, hostContext } = {}) 
         experimental: messaging ? { 'openai/message': {} } : {},
         updateModelContext: { text: {} },
       }
-      const result = method === 'ui/initialize' ? { hostCapabilities, hostContext } : {}
+      const result =
+        method === 'ui/initialize'
+          ? { hostCapabilities, hostContext }
+          : method === 'ui/update-model-context'
+            ? { _meta: { 'openai/modelContext': { updateId: 'context-' + id } } }
+            : {}
       queueMicrotask(() =>
         incoming(
           method === 'ui/message' && decline
@@ -98,11 +104,11 @@ async function harness({ messaging = true, decline = false, hostContext } = {}) 
   }
   await act('ready')
   assert.equal(events[0].pin, messaging)
-  return { requests, events, act, incoming, style, resize, window, editorSrc }
+  return { requests, accepted, events, act, incoming, style, resize, window, editorSrc }
 }
 
 test('embedded selection is removable and pinning requests only the unsent active draft', async () => {
-  const { act, incoming, requests, events } = await harness()
+  const { act, incoming, requests, events, accepted } = await harness()
   await act('context')
   assert.equal(requests.at(-1).method, 'ui/update-model-context')
   assert.ok(!requests.some((x) => x.method === 'ui/message'))
@@ -111,7 +117,11 @@ test('embedded selection is removable and pinning requests only the unsent activ
     method: 'ui/notifications/host-context-changed',
     params: { 'openai/modelContext': { content: one } },
   })
-  assert.deepEqual(events.at(-1), { type: 'removed', keys: ['clip/end'] })
+  assert.deepEqual(events.at(-1), {
+    type: 'removed',
+    keys: ['clip/end'],
+    previous: content.map((x) => x.text),
+  })
   await act('pin', one)
   assert.deepEqual(requests.at(-2).params.content, [])
   const message = requests.at(-1)
@@ -119,6 +129,10 @@ test('embedded selection is removable and pinning requests only the unsent activ
   assert.deepEqual(message.params._meta['openai/message'], { target: 'active', send: false })
   assert.deepEqual(message.params.content, one)
   assert.deepEqual(events.at(-1), { type: 'pinned' })
+  assert.deepEqual(accepted, [
+    { type: 'accepted', kind: 'selection', count: 2 },
+    { type: 'accepted', kind: 'draft', count: 1 },
+  ])
 })
 
 test('a host without explicit draft capability receives no message, even on pin', async () => {
@@ -130,7 +144,7 @@ test('a host without explicit draft capability receives no message, even on pin'
 })
 
 test('malformed content is ignored and a rejected draft is never retried or reported as accepted', async () => {
-  const { act, requests, events } = await harness({ decline: true })
+  const { act, requests, events, accepted } = await harness({ decline: true })
   await act('pin', [{ type: 'text', text: 'do not send' }])
   await act('pin', Array(9).fill(content[0]))
   assert.ok(!requests.some((x) => x.method === 'ui/message'))
@@ -138,6 +152,7 @@ test('malformed content is ignored and a rejected draft is never retried or repo
   assert.equal(requests.filter((x) => x.method === 'ui/message').length, 1)
   assert.equal(events.at(-1).type, 'error')
   assert.ok(!events.some((x) => x.type === 'pinned'))
+  assert.deepEqual(accepted, [])
 })
 
 test('fullscreen host keeps the timeline clear as its native composer moves or collapses', async () => {
@@ -168,7 +183,11 @@ test('fullscreen host keeps the timeline clear as its native composer moves or c
   assert.equal(events.length, 1)
   change({ [slot]: [], 'openai/modelContext': { content: content.slice(0, 1) } })
   assert.equal(gap(), '0px')
-  assert.deepEqual(events.at(-1), { type: 'removed', keys: ['clip/intro'] })
+  assert.deepEqual(events.at(-1), {
+    type: 'removed',
+    keys: ['clip/intro'],
+    previous: content.map((x) => x.text),
+  })
   assert.equal((await harness()).style['--composer-gap'], undefined)
 })
 
@@ -203,4 +222,30 @@ test('a deep link passes only a single use handle to the matching frame and neve
   await act('pin', [], 'a'.repeat(2001))
   assert.equal(sent().length, 2)
   assert.ok(sent().every((x) => x.params._meta['openai/message'].send === false))
+})
+
+test('a remount honors host attachments and late context echoes cannot erase a newer group', async () => {
+  const slot = 'openai/modelContext'
+  const { act, requests, events, incoming } = await harness({
+    hostContext: { [slot]: { content: content.slice(1), updateId: 'old' } },
+  })
+  assert.deepEqual(events[1], { type: 'restore', refs: [{ clip: 'end', asset: 'main' }] })
+  const change = (context) =>
+    incoming({ method: 'ui/notifications/host-context-changed', params: { [slot]: context } })
+  await act('context', content.slice(0, 1))
+  const first = 'context-' + requests.at(-1).id
+  await act('context')
+  change({ content: content.slice(1), updateId: 'old' })
+  change({ content: content.slice(0, 1), updateId: first })
+  change({
+    content: [attachment({ ref: { clip: 'intro', asset: 'main', version: 9 } })],
+    updateId: 'foreign',
+  })
+  change({ content: 'invalid', updateId: 'bad' })
+  assert.equal(events.length, 2)
+  change({ content: content.slice(0, 1), updateId: 'by-user' })
+  assert.deepEqual(events[2].keys, ['clip/intro'])
+  change(null)
+  assert.deepEqual(events[3].keys, [])
+  assert.equal(requests.filter((x) => x.method === 'ui/message').length, 0)
 })

@@ -22,8 +22,8 @@ export function captionsFor(analysis, spans, options = {}) {
 }
 
 // Three-way merge for a browser draft vs another tab or a new MCP revision.
-// Never guess about simultaneous edits to the same cue or the same clip.
-// Primary order is a single decision. The server revalidates the merged plan.
+// Keep positions and trim handles together. Gain or opacity is independent
+// when both changes still refer to the same source and track.
 const equal = (a, b) => {
   if (a === b) return true
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b))
@@ -86,7 +86,21 @@ export function combineDraft(base = {}, mine = {}, other = {}, prefer = 'mine') 
   for (const id of new Set(rows.flatMap((r) => [...r.keys()]))) {
     const clips = rows.map((r) => r.get(id)),
       first = clips.find(Boolean)
-    const value = resolve(first.track.toUpperCase() + ' 第 ' + first.at + ' 帧', ...clips)
+    const name = first.track.toUpperCase() + ' 第 ' + first.at + ' 帧'
+    if (
+      clips.every(
+        (c) => c && c.track === first.track && c.asset === first.asset && c.revision === first.revision
+      )
+    ) {
+      const audio = first.track.startsWith('a')
+      const field = audio ? 'gain' : 'opacity'
+      const rest = clips.map(({ [field]: level, ...placement }) => placement)
+      const placement = resolve(name, ...rest)
+      const level = resolve(name + (audio ? ' · 音量' : ' · 不透明度'), ...clips.map((c) => c[field]))
+      layers.push(level === undefined ? placement : { ...placement, [field]: level })
+      continue
+    }
+    const value = resolve(name, ...clips)
     if (value) layers.push(value)
   }
   if (layers.length) result.layers = layers

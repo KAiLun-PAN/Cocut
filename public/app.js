@@ -57,7 +57,7 @@ async function api(route, payload, id) {
     payload || route === 'selection'
       ? { method: 'POST', headers: { 'X-Cocut': '1' }, body: JSON.stringify(payload) }
       : {}
-  if (payload && (route === 'desktop-ready' || route === 'desktop-take'))
+  if (payload && ['desktop-ready', 'desktop-take', 'desktop-accepted'].includes(route))
     init.headers['X-Cocut-Frame'] = location.pathname.split('/').at(-1)
   const r = await fetch(q(route, id), init),
     data = await r.json()
@@ -209,14 +209,16 @@ const editor = timeline({
   cursor: () => viewer.time(),
   api,
   isCut: () => view === 'cut',
+  canStepProposal: () => !dirty && !incoming && !saving,
   mark: (newOpts, data, t, type) => {
     opt = newOpts
     draft = data
-    if (JSON.stringify(opt) === JSON.stringify(state.options) && state.edit && !state.pending?.length) {
+    if (JSON.stringify(opt) === JSON.stringify(state.options) && state.edit && !incoming) {
       dirty = false
       document.body.classList.remove('draft')
       $('swarm').disabled = $('replay').disabled = false
-      $('apply').disabled = true
+      $('apply').disabled = !state.pending?.length
+      if (state.pending?.length) $('apply').textContent = '应用协作提案'
     } else markDirty()
     chat.refresh()
     prefs()
@@ -719,7 +721,8 @@ function flagIncoming() {
   $('apply').disabled = false
   toast('有新的协作修改。点击「核对协作更新」合并到当前草稿。')
 }
-function changeText(value) {
+function changeText(value, name) {
+  if (/ · (音量|不透明度)$/.test(name)) return Math.round((value ?? 1) * 100) + '%'
   if (value === undefined) return '已移除'
   if (Array.isArray(value)) return value.length + ' 项'
   if (value?.track)
@@ -747,8 +750,8 @@ function chooseConflict(detail, whole = false, differences = []) {
   for (const item of differences) {
     const line = add(comparison, 'section', '')
     add(line, 'b', '', item.name)
-    add(line, 'p', '', '我的　' + changeText(item.mine))
-    add(line, 'p', '', '协作　' + changeText(item.other))
+    add(line, 'p', '', '我的　' + changeText(item.mine, item.name))
+    add(line, 'p', '', '协作　' + changeText(item.other, item.name))
   }
   $('acceptMine').textContent = whole ? '仅用我的草稿' : '冲突处用我的'
   $('acceptOther').textContent = whole ? '仅用协作版' : '冲突处用协作版'
@@ -1315,6 +1318,7 @@ async function load(id) {
     if (changedProject && value.selection && document.body.classList.contains('properties'))
       tab(value.selection.cue != null ? 'script' : 'inspector')
     if (dirty) markDirty()
+    return true
   } catch (e) {
     toast(e.message)
   }
@@ -1334,8 +1338,11 @@ channel.onmessage = (msg) => {
   }
   if (type === 'proposals') {
     if (id !== clientId) return
-    if (!dirty) load(id).then(() => editor.deliver(event?.layers))
-    else flagIncoming()
+    if (dirty) return flagIncoming()
+    const before = draft
+    load(id).then((loaded) => {
+      if (loaded && !state.problem && !showPublished) editor.reconcile(before)
+    })
     return
   }
   if (type === 'state') {
@@ -1350,7 +1357,11 @@ channel.onmessage = (msg) => {
   if (event && event.seq > events.length) {
     events.push(event)
     note(event, true)
-    if (event.action === 'asset') editor.deliver([event.layer])
+    if (
+      event.action === 'asset' &&
+      !draft?.layers?.some((c) => c.id === event.layer.id && c.asset === event.layer.asset)
+    )
+      editor.deliver([event.layer])
     if (['render', 'start', 'select'].includes(event.action)) $('hint').textContent = event.label
   }
 }
@@ -1364,4 +1375,12 @@ channel.onerror = () => {
 crew()
 load(pinned)
 
-installContext(() => ({ ...readContext(), references: chat.references() }))
+installContext(
+  () => ({
+    ...readContext(),
+    references: chat.references(),
+    blocked: incoming || saving || showPublished || replaying || !!document.querySelector('dialog[open]'),
+    options: opt,
+  }),
+  editor.preview
+)

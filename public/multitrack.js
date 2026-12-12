@@ -31,6 +31,37 @@ export function primarySpans(rows, fps) {
     return value
   })
 }
+// Server proposals and in-page previews can change timing or level only.
+// Keep clip identity, track, source revision and all unrelated fields intact.
+export function adjustLayers(layers = [], changes, role) {
+  const result = layers.map((c) => ({ ...c })),
+    seen = new Set()
+  for (const { id, ...delta } of changes) {
+    if (seen.has(id)) throw Error('Duplicate clip adjustment: ' + id)
+    seen.add(id)
+    const clip = result.find((c) => c.id === id)
+    if (!clip) throw Error('Unknown placed clip: ' + id)
+    const video = clip.track.startsWith('v')
+    if (role && video !== (role === 'picture'))
+      throw Error('Use picture for video lanes and music for audio')
+    if (video ? 'gain' in delta : 'opacity' in delta)
+      throw Error('Use gain for audio and opacity for video')
+    if (!Object.keys(delta).length) throw Error('Specify a change for ' + id)
+    for (const [k, v] of Object.entries(delta)) {
+      if (k === 'gain' || k === 'opacity') {
+        if (!Number.isFinite(v) || v < 0 || v > (video ? 1 : 2)) throw Error('Invalid clip level')
+      } else if (
+        !['at', 'from', 'frames'].includes(k) ||
+        !Number.isSafeInteger(v) ||
+        v < (k === 'frames' ? 1 : 0) ||
+        v > 1000000
+      )
+        throw Error('Invalid clip adjustment')
+      clip[k] = v
+    }
+  }
+  return result
+}
 export function checkLayers(layers, frames) {
   const ids = new Set()
   for (const clip of layers) {
@@ -109,6 +140,16 @@ export function adjustClip(clip, what, dx, total, limit) {
   }
   if (main) throw Error('拖动主轨片段可以重排顺序')
   return { ...clip, at: Math.max(0, Math.min(total - n, at + dx)) }
+}
+// Match the grip to the edited edge. Keep a slide anchored inside the clip.
+// Volume, opacity and unrelated timing changes should never imply a drag.
+export function placementGrip(before, after) {
+  if (!before || before.id !== after.id || before.track !== after.track || before.asset !== after.asset)
+    return null
+  if (before.frames === after.frames) return before.at === after.at ? null : 0.4
+  if (before.at === after.at) return 1
+  if (before.at + before.frames === after.at + after.frames) return 0
+  return 0.4
 }
 export function snap(value, points, tolerance) {
   return points.reduce(

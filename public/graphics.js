@@ -1,13 +1,12 @@
 // Shared by Studio and the FFmpeg overlay stream. Layout units use the
 // shorter side of the frame. No asset-specific text or time codes live here.
 import { tools, ease, step, smooth, clamp, spring, family } from './painter.js'
-import { keyPhrase, splitTitle } from './storyboard.js'
+import { calendarNumber, keyPhrase, splitTitle } from './storyboard.js'
 
 const paper = '#faf7ed',
   ink = '#151517',
   yellow = '#ffdf5d',
   night = '#101114'
-const numberWord = /^(\d+(?:\.\d+)?)(.*)$/u
 const chapterNumber = (title) => {
   const raw = title.replace(/^第/, '').match(/^([一二三四五六七八九十]|\d+)/u)?.[1]
   const n = Number(raw) || '一二三四五六七八九十'.indexOf(raw) + 1
@@ -18,7 +17,7 @@ function near(items, t) {
     b = items.length
   while (a < b) {
     const i = (a + b) >> 1
-    if (items[i].start <= t) a = i + 1
+    if ((items[i].solidFrom ?? items[i].start) <= t) a = i + 1
     else b = i
   }
   return items[a - 1]
@@ -27,7 +26,7 @@ export function titleState(edit, t) {
   const board = edit?.storyboard
   if (!board) return {}
   const m = near(board.scenes, t),
-    scene = m && t < m.end ? m : null
+    scene = m && t < (m.solidUntil ?? m.end) ? m : null
   const row = near(edit.captions, t)
   const cue = board.style !== 'plain' && row && t < row.end + 0.09 ? row : null
   return { scene, cue }
@@ -91,13 +90,13 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
   const studio = edit.storyboard?.style === 'studio'
   if (m) {
     const { title, lines, kind, highlight } = m
-    const u = t - m.start,
-      d = m.end - m.start,
+    const d = m.end - m.start,
+      u = clamp(t - m.start, 0, d),
       frac = clamp(u / d),
       a = ease(u, 0, Math.min(0.18, d * 0.28))
     const pop = spring(u, 0, 0.35),
-      exit = smooth(u, d - 0.105, d),
-      opacity = Math.min(1, a * 1.65, 1 - exit)
+      exit = m.solidUntil == null ? smooth(u, d - 0.105, d) : 0,
+      opacity = Math.min(m.solidFrom == null ? a * 1.65 : 1, 1 - exit)
     const bottom = H * (portrait ? 0.65 : 0.67)
     const normalized = (value) => value?.replace(/[\p{P}\s]/gu, '')
     const sameText =
@@ -125,9 +124,8 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
       } else plate(words[0], cx, y, 92, span, -0.029)
       redundant = sameText
     } else if (kind === 'metric') {
-      const match = title.match(numberWord)
-      const days = match && /^(天|日|days?)$/iu.test(match[2])
-      if (days) {
+      const match = calendarNumber(title)
+      if (match) {
         panel(paper)
         const w = Math.min(716, span * 0.82),
           h = portrait ? 755 : 622

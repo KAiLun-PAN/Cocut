@@ -273,6 +273,42 @@ export function closeShots(edit, fps, scenes) {
     (s) => !edit.layers?.some((l) => l.track[0] === 'v' && l.at < s.at + s.frames && l.at + l.frames > s.at)
   )
 }
+export const calendarNumber = (title) => title.match(/^(\d+(?:\.\d+)?)(天|日|days?)$/iu)
+// Cut directly between adjacent panels. Fade only when entering or leaving
+// the underlying shot, preserving the timing of inner animations and SFX.
+const panels = new Set([
+  'chapter',
+  'question',
+  'quote',
+  'compare',
+  'steps',
+  'checklist',
+  'flow',
+  'duo',
+  'switch',
+])
+const isPanel = (card) => panels.has(card.kind) || (card.kind === 'metric' && calendarNumber(card.title))
+function joinPanels(cards, layers, fps) {
+  const covers = (layers || []).filter(
+    (clip) => clip.track[0] === 'v' && (!clip.fit || clip.fit === 'cover') && (clip.opacity ?? 1) === 1
+  )
+  const adjacent = (gap) => gap >= -1e-7 && gap <= 1 / fps + 0.0005
+  for (const [i, card] of cards.entries()) {
+    if (!isPanel(card)) continue
+    const prev = cards[i - 1]
+    if (prev && isPanel(prev) && adjacent(card.start - prev.end)) {
+      prev.solidUntil = card.start
+      card.solidFrom = card.start
+    }
+    for (const clip of covers) {
+      const start = clip.at / fps,
+        end = (clip.at + clip.frames) / fps
+      if (adjacent(card.start - end) && (!prev || end >= prev.end)) card.solidFrom = end
+      if (adjacent(start - card.end) && (!cards[i + 1] || start <= cards[i + 1].start))
+        card.solidUntil = start
+    }
+  }
+}
 export function storyboard(edit, opts = {}, meta = {}) {
   const { captions: cues, duration } = edit
   const override = new Map((opts.art || []).map((card) => [card.cue, card]))
@@ -346,6 +382,7 @@ export function storyboard(edit, opts = {}, meta = {}) {
     until = end
   }
   const cards = scenes.filter((m) => m.end - m.start >= 0.33)
+  joinPanels(cards, edit.layers, fps)
   // Avoid adding a second bed when the user already placed music.
   const music = opts.music ?? (titles && !edit.layers?.some((l) => l.track === 'a2') ? 'soul' : 'off')
   if (opts.sfx !== false && titles) {

@@ -150,3 +150,50 @@ test('the original score has a valid stereo header, audible transients and repea
   assert.ok(out.subarray(44 + 63000).some((x) => x !== 0))
   assert.deepEqual(out, score(1, [{ time: 0.33, type: 'tap' }], { music: false }))
 })
+
+test('moving or trimming a placed clip preserves other placements and role boundaries', () => {
+  const a = fixture()
+  const asset = '365dd7bb-825a-46ce-9999-b4cd643dca87'
+  const intro = { id: 'intro', track: 'v2', asset, at: 0, from: 5, frames: 50, revision: 3 }
+  const bell = {
+    id: 'bell',
+    track: 'a3',
+    asset,
+    at: 190,
+    from: 3,
+    frames: 35,
+    follow: true,
+    gain: 0.7,
+    revision: 1,
+  }
+  const base = { layers: [intro, bell] }
+  const picture = { role: 'picture', adjust: [{ id: 'intro', frames: 42, opacity: 0.6 }] }
+  const music = { role: 'music', adjust: [{ id: 'bell', at: 30, gain: 0.5 }] }
+  const result = merge(a, base, [picture, music])
+  assert.deepEqual(result, merge(a, base, [music, picture]))
+  assert.deepEqual(result.layers, [
+    { ...intro, frames: 42, opacity: 0.6 },
+    { ...bell, at: 30, gain: 0.5 },
+  ])
+  assert.deepEqual([bell.at, intro.frames], [190, 50])
+  const extra = { ...intro, id: 'detail', at: 42 }
+  const both = { ...picture, layers: [extra] }
+  assert.deepEqual(merge(a, base, [both, music]), merge(a, base, [music, both]))
+  assert.throws(() => merge(a, base, [picture, both]), /claim/)
+  const attempt = (...adjust) => merge(a, base, [{ role: 'music', adjust }])
+  assert.throws(() => attempt({ id: 'intro', at: 5 }), /picture/)
+  assert.throws(() => attempt({ id: 'unknown', at: 3 }), /Unknown/)
+  assert.throws(() => attempt({ id: 'bell', at: 4 }, { id: 'bell', gain: 0.3 }), /Duplicate/)
+  assert.throws(() => attempt({ id: 'bell', opacity: 0 }), /opacity/)
+  assert.throws(() => attempt({ id: 'bell', track: 'a2' }))
+  assert.throws(() => attempt({ id: 'bell', asset, at: 5 }))
+  assert.throws(() => attempt({ id: 'bell', revision: 1, at: 5 }))
+  assert.throws(() => attempt({ id: 'bell' }))
+  assert.throws(() => attempt({ id: 'bell', at: 0.5 }))
+  assert.throws(() => attempt({ id: 'bell', at: 299 }))
+  assert.throws(() => attempt({ id: 'bell', frames: 0 }))
+  assert.throws(() => merge(a, base, [{ ...music, layers: [{ ...bell, id: 'echo', at: 35 }] }]), /重叠/)
+  assert.throws(() => merge(a, base, [{ role: 'picture' }]))
+  assert.throws(() => merge(a, base, [{ role: 'sound', pace: 'tight', adjust: music.adjust }]))
+  assert.deepEqual([bell.at, bell.gain, intro.frames], [190, 0.7, 50])
+})

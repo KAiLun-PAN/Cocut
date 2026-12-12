@@ -28,6 +28,7 @@ import {
   primarySpans,
   findSpace,
   adjustClip,
+  placementGrip,
   cutAt,
 } from '../public/multitrack.js'
 import { plan } from '../lib/edit.js'
@@ -371,3 +372,14 @@ test(
     }
   }
 )
+
+test('agent pointer grips the edited edge and skips unchanged or unrelated clips', () => {
+  const old = { id: 'bell', asset: uid, at: 12, frames: 80, track: 'a3' }
+  const grip = (delta) => placementGrip(old, { ...old, ...delta })
+  assert.equal(grip({ at: 15 }), 0.4)
+  assert.equal(grip({ frames: 75 }), 1)
+  assert.equal(grip({ at: 16, frames: 76 }), 0)
+  assert.equal(grip({ gain: 0.3 }), null)
+  assert.equal(grip({ asset: randomUUID(), at: 60 }), null)
+  assert.equal(grip({ id: 'other', at: 60 }), null)
+})

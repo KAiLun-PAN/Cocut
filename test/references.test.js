@@ -18,6 +18,7 @@ import { desktopManifest, studioStatus, pluginId } from '../lib/desktop.js'
 import { captureReferences, currentReferences } from '../lib/draft.js'
 import { studio } from '../lib/studio.js'
 import { sample } from '../lib/options.js'
+import pkg from '../package.json' with { type: 'json' }
 
 test('the editor and mention search distinguish repeat placements and repeated subtitles', () => {
   const id = randomUUID(),
@@ -173,14 +174,45 @@ test(
     const { key } = JSON.parse(await readFile(join(dir, 'studio.json')))
     assert.ok(!JSON.stringify(page).includes(key))
     const frameHeader = { 'X-Cocut-Frame': new URL(frame).pathname.split('/').at(-1) }
-    assert.deepEqual(await studioStatus(root), { studio: true, lastConnection: null })
+    assert.deepEqual(await studioStatus(root), {
+      studio: true,
+      studioVersion: pkg.version,
+      lastConnection: null,
+    })
+    assert.ok(ui.text.includes("appInfo: { name: 'cocut', version: '" + pkg.version + "' }"))
     const flags = { context: true, draft: false, fullscreen: true }
     assert.ok(!(await post('desktop-ready', flags)).ok)
     assert.ok(!(await post('desktop-ready', { ...flags, note: 'ignored' }, frameHeader)).ok)
-    assert.ok((await post('desktop-ready', flags, frameHeader)).ok)
+    const { connectionId } = await (await post('desktop-ready', flags, frameHeader)).json()
+    assert.ok(connectionId)
     const { lastConnection } = await studioStatus(root)
     assert.ok(Date.parse(lastConnection.at))
     assert.deepEqual(lastConnection, { at: lastConnection.at, ...flags })
+    const accepted = { connectionId, kind: 'selection', count: 2 }
+    const sendReceipt = (data) => post('desktop-accepted', data, frameHeader)
+    assert.ok(!(await post('desktop-accepted', accepted)).ok)
+    for (const bad of [
+      { note: 'ignored' },
+      { count: 0 },
+      { count: 9 },
+      { count: 1.5 },
+      { kind: 'draft' },
+      { connectionId: randomUUID() },
+    ])
+      assert.ok(!(await sendReceipt({ ...accepted, ...bad })).ok)
+    assert.ok((await sendReceipt(accepted)).ok)
+    const updated = (await studioStatus(root)).lastConnection
+    assert.deepEqual(updated, {
+      ...lastConnection,
+      lastSelection: { at: updated.lastSelection.at, count: 2 },
+    })
+    const next = await (await post('desktop-ready', { ...flags, draft: true }, frameHeader)).json()
+    assert.ok(!(await sendReceipt(accepted)).ok)
+    assert.ok((await sendReceipt({ connectionId: next.connectionId, kind: 'draft', count: 0 })).ok)
+    const latest = (await studioStatus(root)).lastConnection
+    assert.equal(latest.lastDraft.count, 0)
+    assert.equal(latest.lastSelection, undefined)
+    assert.ok(!JSON.stringify(latest).includes(next.connectionId))
     assert.ok(!(await post('desktop-status', {})).ok)
     assert.equal((await post('desktop-take', { token: 'invalid' })).status, 403)
     assert.ok(!(await post('mcp', {})).ok)
@@ -303,6 +335,55 @@ test(
     assert.ok(!change.isError, change.content[0].text)
     await assert.rejects(() => client.readResource({ uri: links[0].uri }))
     assert.ok(!(await post('references', input)).ok)
+    const adjust = (role, fields, extra) =>
+      call('swarm_propose', {
+        project: job.id,
+        baseVersion: 1,
+        patch: { role, adjust: [fields] },
+        ...extra,
+      })
+    const current = async () => (await get('state?id=' + job.id)).json()
+    const time = async () => {
+      const { draft, edit } = await current()
+      const clips = (draft || edit).layers
+      assert.equal(clips.length, 3)
+      return [clips.find((x) => x.id === 'intro').frames, clips.find((x) => x.id === 'bell').at]
+    }
+    const step = (direction, revision) => post('proposal-history', { version: 1, revision, direction })
+    assert((await adjust('picture', { id: 'intro', from: 1000 })).isError)
+    assert((await adjust('music', { id: 'bell', at: 66 }, { replaceRevision: 0 })).isError)
+    assert.equal((await current()).revision, 1)
+    const proposals = await Promise.all([
+      adjust('picture', { id: 'intro', frames: 60 }),
+      adjust('music', { id: 'bell', at: 48 }),
+    ])
+    assert.ok(proposals.every((x) => !x.isError))
+    assert.deepEqual(await time(), [60, 48])
+    assert.equal((await pick()).selected.frames, 60)
+    assert.deepEqual((await pick()).references, [])
+    assert.equal(JSON.parse(await readFile(join(dir, 'selection.json'))).selected.frames, 60)
+    assert.equal((await step('undo', 1)).status, 409)
+    assert.equal((await step('undo', 3)).status, 200)
+    const undone = await time()
+    assert.ok(
+      (undone[0] === 60 && undone[1] === sound.at) || (undone[0] === intro.frames && undone[1] === 48)
+    )
+    assert.equal((await step('undo', 4)).status, 200)
+    assert.deepEqual(await time(), [intro.frames, sound.at])
+    assert.equal((await pick()).selected.frames, intro.frames)
+    assert.equal((await step('undo', 5)).status, 200)
+    assert.deepEqual((await current()).pending, [])
+    assert.equal((await step('undo', 6)).status, 400)
+    assert.equal((await step('redo', 6)).status, 200)
+    assert.equal((await step('redo', 7)).status, 200)
+    assert.equal((await step('redo', 8)).status, 200)
+    assert.deepEqual(await time(), [60, 48])
+    assert.equal((await step('undo', 9)).status, 200)
+    assert.ok(!(await adjust('music', { id: 'bell', at: 33 }, { replaceRevision: 10 })).isError)
+    assert.equal((await current()).proposalRedo, false)
+    assert.equal((await step('redo', 11)).status, 400)
+    assert.equal((await time())[1], 33)
+    assert.equal((await current()).revision, 11)
     await client.close()
     assert.equal((await (await get('state?id=' + job.id)).json()).version, 1)
   }
