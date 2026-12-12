@@ -85,6 +85,15 @@ test(
     const result = await (await request(config)).json()
     assert.ok(result.file, result.error)
     assert.equal(result.duration, 1.4)
+    assert.equal(result.fps, 60)
+    // The final 0.33 s starts inside a 24 fps frame. At 60 Hz there are
+    // 19 complete frames left. A seek to the next source frame loses one.
+    const tail = await (
+      await request({ ...config, from: job.p.edit.duration - 0.33, clicks: false })
+    ).json()
+    assert.ok(tail.file, tail.error)
+    assert.equal(tail.duration, 19 / 60)
+    assert.equal(tail.fps, 60)
     assert.equal(result.actions, JSON.parse(before).actions.length)
     assert.ok(result.maxCursors > 5)
     assert.ok(!('mp4' in result))

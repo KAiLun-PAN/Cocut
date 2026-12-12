@@ -619,15 +619,15 @@ body.editView:not(.showtime) #tracks {
   font-size: 11px;
   color: #f0f5fa;
 }
-.materialFlight:after {
-  content: '';
+.materialFlight svg {
   position: absolute;
-  left: 37%;
-  top: 42%;
-  background: var(--tone);
-  clip-path: polygon(2% 1%, 97% 58%, 51% 65%, 30% 100%);
-  width: 22px;
-  height: 25px;
+  left: 42%;
+  top: 50%;
+  width: 24px;
+  height: 28px;
+  transform: translate(-2px, -2px);
+  color: var(--tone);
+  filter: drop-shadow(0 1px 2px #0007);
 }
 .materialFlight img {
   height: 100%;

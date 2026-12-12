@@ -830,25 +830,27 @@ export function timeline({
       const width = Math.max(20, (b.width * layer.frames) / draft().frames)
       const x = b.x + (b.width * layer.at) / draft().frames
       const flight = put(document.body, 'div', 'materialFlight')
+      flight.innerHTML = '<svg aria-hidden="true"><use href="#cursor"/></svg>'
       const thumb = put(flight, 'img')
       thumb.src = bin.poster(item)
       put(flight, 'span', '', item.name)
       const color = layer.track[0] === 'v' ? '#ffad75' : '#79dbf2'
       flight.style.setProperty('--tone', color)
+      flight.style.visibility = 'hidden'
       const source = { left: a.x + 'px', top: a.y + 'px', width: a.width + 'px', height: a.height + 'px' }
       const destination = { left: x + 'px', top: b.y + 'px', width: width + 'px', height: b.height + 'px' }
       const timing = {
         duration: 950,
         delay: (i % 12) * 95,
-        fill: 'both',
-        easing: 'cubic-bezier(.25,.63,.2,1)',
+        fill: 'none',
+        easing: 'linear',
       }
       const anim = flight.animate(
         [
-          { ...source, opacity: 0 },
-          { ...source, opacity: 1, offset: 0.12 },
-          { ...destination, opacity: 1, offset: 0.87 },
-          { ...destination, opacity: 0 },
+          { ...source, visibility: 'visible' },
+          { ...source, visibility: 'visible', offset: 0.12, easing: 'ease-in-out' },
+          { ...destination, visibility: 'visible', offset: 0.87 },
+          { ...destination, visibility: 'visible' },
         ],
         timing
       )

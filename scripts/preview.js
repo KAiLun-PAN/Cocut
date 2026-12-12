@@ -22,7 +22,7 @@ try {
   await copyFile(result.mp4, 'dev/cocut-preview.mp4')
   await encode([
     '-ss',
-    (Number(process.env.COCUT_COVER_FRAME) || 304) / 30,
+    (Number(process.env.COCUT_COVER_FRAME) || 584) / result.fps,
     '-i',
     result.mp4,
     '-frames:v',
@@ -35,7 +35,7 @@ try {
     '-i',
     result.mp4,
     '-vf',
-    'fps=15,scale=880:-2:flags=lanczos,setpts=0.7*PTS,split[a][b];[a]palettegen=stats_mode=diff:max_colors=196[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle',
+    'fps=20,scale=800:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff:max_colors=240[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle',
     '-loop',
     0,
     '-an',

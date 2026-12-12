@@ -147,7 +147,20 @@ test(
     const html = await home.text()
     assert.match(html, /<body class="properties">/)
     assert.ok(!html.includes('复制给 Codex'))
-    assert.equal((await get('composer.js')).status, 200)
+    for (const module of ['composer', 'motion', 'mark', 'gestures', 'stage']) {
+      const asset = await get(module + '.js')
+      assert.equal(asset.status, 200)
+      assert.match(asset.headers.get('Content-Type'), /^text\/javascript/)
+      await asset.text()
+    }
+    const icon = await get('cocut.svg')
+    assert.equal(icon.headers.get('Content-Type'), 'image/svg+xml')
+    const info = client.getServerVersion()
+    assert.equal(info.title, '可剪 Cocut')
+    assert.equal(
+      info.icons[0].src,
+      'data:image/svg+xml;base64,' + Buffer.from(await icon.text()).toString('base64')
+    )
     assert.equal((await get('references.js')).status, 200)
     const frame = page._meta['cocut/frame']
     assert.equal((await get(frame)).status, 404)

@@ -75,7 +75,7 @@ export function beep(freq) {
 const pointers = new Map()
 export function clear() {
   for (const p of pointers.values()) {
-    clearTimeout(p.hide)
+    clearTimeout(p.lift)
     clearTimeout(p.pulse)
   }
   pointers.clear()
@@ -117,20 +117,26 @@ export function point(e, duration) {
     el.style.transform = 'translate(' + (from?.left || x) + 'px,' + (from?.top || y) + 'px)'
     $('pointers').append(el)
     el.getBoundingClientRect()
-    p = { el }
+    p = { el, x: from?.left || x, y: from?.top || y }
     pointers.set(role, p)
   }
-  clearTimeout(p.hide)
+  clearTimeout(p.lift)
   clearTimeout(p.pulse)
+  p.el.classList.remove('pressed')
+  const travel = Math.min(252, 84 + Math.hypot(x - p.x, y - p.y) * 0.38)
+  p.el.style.setProperty('--travel', travel + 'ms')
+  p.x = x
+  p.y = y
   const flip =
     x > innerWidth - 95 ||
     y > innerHeight - 55 ||
     (role === 'story' && x > 100) ||
     (role === 'captions' && x > 100)
   p.el.classList.toggle('flip', flip)
-  p.el.style.opacity = 1
   p.el.style.transform = 'translate(' + x + 'px,' + y + 'px)'
   p.pulse = setTimeout(() => {
+    p.el.classList.add('pressed')
+    p.lift = setTimeout(() => p.el.classList.remove('pressed'), 76)
     const el = document.createElement('i')
     el.className = 'ring'
     el.style.setProperty('--tone', color)
@@ -139,6 +145,5 @@ export function point(e, duration) {
     $('pointers').append(el)
     setTimeout(() => el.remove(), 530)
     beep([935, 650, 1175, 1397, 996, 820, 784, 1047][Object.keys(roles).indexOf(role)])
-  }, 205)
-  p.hide = setTimeout(() => (p.el.style.opacity = 0), 1250)
+  }, travel)
 }

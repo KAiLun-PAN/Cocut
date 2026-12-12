@@ -1,4 +1,7 @@
 import { waveBars } from './multitrack.js'
+import { paintMark, markPath } from './mark.js'
+import { handles, reviewRows, rippleStart, rippleEnd } from './gestures.js'
+import { choreography } from './motion.js'
 // The same action tape drives a Canvas inspector and the command-line demo.
 // Pointer paths borrow Screen Swarm's stroke rhythm. All destinations, carries,
 // blade passes, removed strips and snapped positions come from the current edit.
@@ -7,54 +10,47 @@ const lerp = (a, b, t) => a + (b - a) * t
 const ramp = (t, a, b) => clamp((t - a) / (b - a))
 const smooth = (u) => u * u * (3 - 2 * u)
 const ease = (t, a, b) => smooth(ramp(t, a, b))
-const palette = [
-  '#ff947e',
-  '#6ed0ff',
-  '#ef98c9',
-  '#a997ff',
-  '#ffd06a',
-  '#6adfc3',
-  '#9cb8ff',
-  '#ffaf67',
-  '#d899ff',
-  '#ff7897',
-  '#83e3f5',
-  '#cadf83',
-]
-const middle = (r) => [r.x + r.width / 2, r.y + r.height / 2]
 const rank = (i, n) => (n <= 1 ? 0.4 : i / (n - 1))
 const font = '-apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif'
 export function phaseAt(t) {
   return t < 0.19
     ? '选取素材'
-    : t < 0.34
+    : t < 0.244
       ? '定位剪点'
-      : t < 0.5
+      : t < 0.424
         ? '拆分音画'
-        : t < 0.62
+        : t < rippleStart
           ? '移除废段'
-          : t < 0.75
+          : t < rippleEnd
             ? '磁吸合并'
             : t < 0.91
               ? '对齐声画与字幕'
               : '逐段核验'
 }
-export function stage({ ctx: c, tape, analysis, edit, motion, images, click = () => {} }) {
+export function stage({
+  ctx: c,
+  tape,
+  analysis,
+  motion,
+  images,
+  click = () => {},
+  mark = new Path2D(markPath),
+  seconds,
+}) {
   const { frames: N, output: M, parts, reels, splits, captions } = tape
   const { wave } = analysis.audio
-  const commands = new Map(tape.actions.map((a) => [a.id, a]))
   const cards = tape.actions.filter((a) => a.op === 'graphic')
   const closeups = tape.actions.filter((a) => a.op === 'reframe')
-  const moves = motion.map(([area, size, start, keyframes]) => ({
-    size,
-    keyframes: keyframes.filter((k) => k[4] === 'm'),
-  }))
-  const workers = moves.map((m, i) => ({ ...m, id: i, tone: palette[i % palette.length] }))
   const keeps = parts.filter((p) => !p.remove),
     waste = parts.filter((p) => p.remove)
   const grabs = new Set()
-  const active = new Map()
-  let now, scale, width, height, used, labels
+  let now, scale, width, height, used, labels, sample, layout, jobs
+  function job(task, key) {
+    return jobs.get(task + ':' + key)
+  }
+  function worker(task, key) {
+    return job(task, key)?.hand
+  }
   function box(x, y, w, h, color, r = 3, stroke) {
     if (w <= 0 || h <= 0) return
     c.beginPath()
@@ -106,12 +102,12 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
     let cost = Infinity,
       best
     for (const [i, [ox, oy]] of [
-      [11, 14],
+      [14, 16],
       [-w - 4, 16],
-      [13, -h - 3],
-      [-w - 5, -h - 3],
-      [13, 27],
-      [-w, -h - 16],
+      [4, -h - 4],
+      [-w - 9, -h - 5],
+      [3, 24],
+      [-w, -h - 14],
     ].entries()) {
       const a = clamp(x + ox, 2, width - w - 3),
         b = clamp(y + oy, 2, height - h - 3)
@@ -129,94 +125,32 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
     used.push(best)
     return best
   }
-  function stroke(id, task, start, end, a, b, key = 0, slot) {
-    const worker = workers[id % workers.length]
-    const { size, tone, keyframes } = worker
-    if (now < start - 0.035 || now > end + 0.024) return
-    const k = keyframes[(key + id) % keyframes.length]
-    const u = ramp(now, start, end)
-    const e = smooth(u),
-      arc = (k[3] * 0.002 + 0.046 * (id % 2 === 0 ? 1 : -1)) * Math.sin(u * Math.PI)
-    const dx = b[0] - a[0],
-      dy = b[1] - a[1]
-    let x = a[0] + dx * e - dy * arc,
-      y = a[1] + dy * e + dx * arc
-    const approach = ease(now, start - 0.035, start),
-      release = ease(now, end, end + 0.024)
-    x += (k[1] / 1000 - 0.5) * 115 * (1 - approach) + release * (19 - (id % 6) * 8)
-    y += (k[2] / 1000 - 0.5) * 90 * (1 - approach) - release * 26
-    const pressed = u > 0 && u < 1
-    const p = {
-      id: worker.id,
-      x,
-      y,
-      u,
-      task,
-      alpha: Math.min(approach * 2, (1 - release) * 1.7, 1),
-      size,
-      tone,
-      pressed,
-      pulse: Math.min(Math.abs(now - end), Math.abs(now - start)) / 0.017,
-      dx,
-      dy,
-    }
-    const index = slot ?? worker.id
-    const previous = active.get(index)
-    if (!previous || previous.alpha < p.alpha || !previous.pressed) active.set(index, p)
-    snap(task + key + ':' + id, end, 600 + (worker.id % 8) * 103)
-    return p
-  }
-  function pointer({ id, x, y, task, alpha, size, tone, pressed, pulse, u, dx, dy }) {
-    if (alpha <= 0) return
-    const f = scale * size * (pressed ? 0.91 : 1)
+  function pointer({ id, x, y, alpha, size, tone, pressed, pulse, trail }) {
+    const px = 24 * scale * size * (pressed ? 0.94 : 1)
     c.save()
-    c.globalAlpha *= alpha
-    if (pulse < 1) {
-      c.save()
-      c.globalAlpha *= 1 - pulse
+    c.globalAlpha = alpha
+    if (pulse >= 0 && pulse < 1) {
+      c.globalAlpha = alpha * 0.5 * (1 - pulse)
       c.strokeStyle = tone
-      c.lineWidth = 1.6
+      c.lineWidth = 1.2
       c.beginPath()
-      c.arc(x, y, 3 + 14 * pulse, 0, Math.PI * 2)
+      c.arc(x, y, 3 + 9 * pulse, 0, Math.PI * 2)
       c.stroke()
-      c.restore()
     }
-    c.save()
-    c.translate(x, y)
-    c.scale(f, f)
-    c.fillStyle = tone
-    c.lineJoin = 'round'
-    c.lineWidth = 1.5
-    c.strokeStyle = '#fff'
-    c.beginPath()
-    c.moveTo(0, 0)
-    c.lineTo(2.6, 20)
-    c.lineTo(7.4, 14.8)
-    c.lineTo(12, 23.4)
-    c.lineTo(15.9, 21)
-    c.lineTo(11.4, 13)
-    c.lineTo(19.8, 11.4)
-    c.closePath()
-    if (pressed && Math.hypot(dx, dy) > 60) {
-      c.save()
-      c.globalAlpha *= 0.2
-      c.translate(-dx * 0.011 * Math.sin(Math.PI * u), -dy * 0.011 * Math.sin(Math.PI * u))
-      c.fill()
-      c.restore()
+    for (const [i, p] of trail.entries()) {
+      c.globalAlpha = alpha * (i ? 0.045 : 0.1)
+      paintMark(c, mark, p.x, p.y, px, tone)
     }
-    c.shadowColor = '#0009'
-    c.shadowBlur = 3
-    c.fill()
-    c.stroke()
-    c.restore()
+    c.globalAlpha = alpha
+    paintMark(c, mark, x, y, px, tone, true)
     if (labels) {
-      const fontPx = clamp(scale * 11.5, 10, 13),
-        label = task + ' ' + String(id + 1).padStart(2, '0')
-      const w = fontPx * 3.83 + 12,
-        h = fontPx + 5
+      const fontPx = clamp(scale * 11.7, 10, 13),
+        label = '剪辑 ' + String(id + 1).padStart(2, '0')
+      const w = fontPx * 3.5 + 12,
+        h = fontPx + 6
       const [a, b] = placeLabel(x, y, w, h)
-      box(a, b, w, h, tone, 4, '#ffffffe0')
-      text(label, a + 6, b + h / 2 + 0.6, '#121720', fontPx, w - 6, 680)
+      box(a, b, w, h, tone, 5, '#ffffffa0')
+      text(label, a + 6, b + h / 2 + 0.4, '#141824', fontPx, w - 6, 680)
     }
     c.restore()
   }
@@ -251,26 +185,78 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
       c.fillRect(x + j, y + (h - dh) / 2, 1.65, dh)
     }
   }
+  function inspector(panel) {
+    const rows = reviewRows(panel)
+    if (!rows.length || (!waste.length && !captions.length)) return
+    const subtitle = captions.length && (!waste.length || now >= 0.56)
+    const list = subtitle ? captions : waste
+    const when = (p) => job(subtitle ? '字幕' : '移除', subtitle ? p.seq : p.id)
+    const ix = Math.max(
+      0,
+      list.findLastIndex((p) => when(p).start <= now + 0.003)
+    )
+    const first = ix - (ix % rows.length)
+    const { x, y, width: w, height: h } = panel
+    const stamp = (n) =>
+      String(Math.floor(n / 60)).padStart(2, '0') + ':' + (n % 60).toFixed(2).padStart(5, '0')
+    box(x, y, w, h, '#1b1b1e', 0)
+    line(x, y, x, y + h, '#0b0b0c', 2)
+    text(subtitle ? '字幕' : '剪点', x + 17, y + 20, '#eeeef2', 14, 80, 650)
+    text(list.length + (subtitle ? ' 句' : ' 处'), x + w - 62, y + 20, '#aaaab1', 12, 59)
+    line(x + 12, y + 35, x + w - 12, y + 35, '#303033')
+    for (let i = 0; i < rows.length; i++) {
+      const p = list[first + i]
+      if (!p) break
+      const row = rows[i],
+        g = when(p)
+      const selected = g.start - 0.009 <= now && now < g.start + 0.011
+      const from = subtitle ? p.start : p.from / analysis.meta.fps
+      const to = subtitle ? p.end : p.to / analysis.meta.fps
+      const done = now >= g.end
+      if (selected || first + i === ix)
+        box(row.x, row.y, row.width, row.height, '#303037', 5, selected ? g.hand?.tone : null)
+      text(stamp(from), row.x + 10, row.y + row.height * 0.28, '#a8b3ca', 12, 86, 560)
+      if (done) text('✓', row.x + row.width - 23, row.y + row.height * 0.28, '#9abde8', 13)
+      const lineText = subtitle ? p.text : '移除 ' + (to - from).toFixed(2) + ' 秒'
+      text(
+        lineText,
+        row.x + 10,
+        row.y + row.height * 0.69,
+        done && !subtitle ? '#9999a2' : '#eeeef2',
+        clamp(w * 0.052, 12, 15),
+        row.width - 20,
+        selected ? 640 : 480
+      )
+    }
+  }
   return function render(t, rects, viewport) {
     now = clamp(t)
     used = []
-    active.clear()
+    if (layout !== rects || width !== viewport.width || height !== viewport.height) {
+      layout = rects
+      jobs = handles(tape, analysis, rects)
+      sample = choreography(motion, rects, viewport, jobs.values(), seconds)
+    }
+    const hands = sample(now)
+    for (const item of jobs.values()) {
+      item.hand = null
+      if (item.assigned) snap(item.id, item.end, 600 + (item.key % 8) * 103)
+    }
+    for (const p of hands) if (p.job) p.job.hand = p
     width = viewport.width
     height = viewport.height
     scale = clamp(width / 1550, 0.72, 1.15)
     labels = width > 720
-    const { shots: v, audio: a, subs: s, marks: m, samples: h, bank, crew, ruler: r } = rects
+    inspector(rects.panel)
+    const { shots: v, audio: a, subs: s, marks: m, samples: h, ruler: r } = rects
     const W = v.width,
       L = v.x,
       source = (x) => L + (W * x) / N,
       dest = (x) => L + (W * x) / M
-    const moving = ease(t, 0.549, 0.722)
+    const moving = ease(t, rippleStart, rippleEnd)
     const xmap = (x, y) => lerp(source(x), dest(y), moving)
     const fps = analysis.meta.fps
     const projectedFrame = (f) => keeps.find((k) => k.from <= f && f < k.to)
-    const origin = (i, collection) => middle(collection[i % collection.length] || v)
-    const visualCenter = (p) => [clamp(p.x, L, L + W), clamp(p.y, 15, height - 16)]
-    const bankFor = (frame) => bank[Math.min(bank.length - 1, Math.floor((frame / N) * bank.length))] || m
     const outlined = (cell, color) => box(cell.x, cell.y, cell.width, cell.height, color + '15', 4, color)
     const rulers = Math.max(3, Math.min(Math.floor(W / 84), Math.ceil(lerp(N, M, moving) / fps)))
     for (let i = 0; i < rulers; i++) {
@@ -292,24 +278,25 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
           '#555966'
         )
     }
+    // A collapsed or scrolled shelf still has a physical source for a drag.
+    if (rects.floatingMain && t < 0.26) {
+      const { x, y, width: w, height: h } = rects.bank[0]
+      film(x, y, w, h, 0, N)
+    }
     // Link the source thumbnails to a real strip of pictures and a waveform.
     for (const [i, reel] of reels.entries()) {
       const { from, to } = reel
-      const thumb = bankFor((from + to) / 2),
-        x = source(from),
-        w = ((to - from) / N) * W
-      const delay = rank(i, reels.length) * 0.11
-      const start = 0.017 + delay + (i % 3) * 0.005,
-        end = start + 0.079 + (i % 4) * 0.004
-      const hand = stroke(i, '取景', start, end, middle(thumb), [x + w * 0.53, v.y + v.height * 0.52], i)
+      const { thumb, start, end, hand } = job('取景', i)
+      const x = source(from),
+        w = ((to - from) * W) / N
       if (hand) {
         if (hand.u < 0.3) outlined(thumb, hand.tone)
         if (hand.pressed) {
           const u = smooth(hand.u),
             cw = lerp(Math.min(132, thumb.width), w, u),
             ch = lerp(thumb.height, v.height, u)
-          const x0 = hand.x - cw * 0.53,
-            y0 = hand.y - ch * 0.52
+          const x0 = hand.x - cw * lerp(0.22 + (i % 4) * 0.19, 0.53, u),
+            y0 = hand.y - ch * lerp(0.31 + (i % 3) * 0.16, 0.52, u)
           c.save()
           c.globalAlpha = 0.88
           c.shadowColor = '#0009'
@@ -321,18 +308,10 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
         }
       }
       if (t >= end && t < 0.26) film(x, v.y, w + 0.5, v.height, from, to)
-      const f = ease(t, start + 0.012, end + 0.01)
+      const f = ease(t, start + 0.012, end + 0.012)
       if (wave.length && t < 0.26 && f > 0) audio(x, a.y, w * f, a.height, from, lerp(from, to, f))
       if (wave.length) {
-        const p = stroke(
-          i + 12,
-          '波形',
-          start + 0.01,
-          end + 0.01,
-          [x, a.y + a.height / 2],
-          [x + w, a.y + a.height / 2],
-          i
-        )
+        const p = worker('波形', i)
         if (p?.pressed) line(p.x, a.y + 1, p.x, a.y + a.height - 1, p.tone, 1.7)
       }
     }
@@ -354,18 +333,8 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
     if (t < 0.46) {
       const inspectors = Math.min(6, analysis.thumbs.length)
       for (let i = 0; i < inspectors; i++) {
-        const start = 0.093 + i * 0.018,
-          stamp = rank(i, inspectors)
-        const thumb = bankFor(stamp * N)
-        const p = stroke(
-          22 + i,
-          '抽帧',
-          start,
-          start + 0.108,
-          middle(thumb),
-          [source(stamp * N), h.y + h.height * 0.55],
-          i
-        )
+        const stamp = rank(i, inspectors)
+        const { hand: p, thumb } = job('抽帧', i)
         if (p?.pressed) {
           outlined(thumb, p.tone)
           box(p.x - 28, p.y - 17, 55, 34, p.tone + '18', 4, p.tone)
@@ -376,30 +345,26 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
     // Blades travel across picture AND linked audio. A fragment is lifted only
     // after both ends have been split, then moves with its drag handle.
     if (t >= 0.26) {
-      for (const [i, part] of parts.entries()) {
+      for (const part of parts) {
         const { from, to, at, index, remove } = part
         let x = remove ? source(from) : xmap(from, at)
         let w = remove ? (W * (to - from)) / N : xmap(to, at + to - from) - x
         const idx = waste.indexOf(part),
           phase = rank(Math.max(0, idx), waste.length)
-        const front = 0.273 + phase * 0.098,
-          drop = 0.437 + phase * 0.096,
-          vanish = drop + 0.072
+        const front = 0.273 + phase * 0.098
+        const { start: drop, end: vanish, hand } = job('移除', part.id) || {}
         if (remove && t >= vanish) continue
         const gap = t < 0.41 ? 0 : 1.6
         let y = v.y,
           zoom = 1
-        if (remove && t > drop) {
-          const dst = origin(idx, crew)
-          const hand = stroke(idx, '移除', drop, vanish, [x + w * 0.5, y + v.height * 0.5], dst, part.id)
-          if (!hand) continue
+        if (remove && t > drop && hand) {
           zoom = 1 - 0.84 * smooth(hand.u)
           x = hand.x - w * zoom * 0.5
           y = hand.y - v.height * 0.5 * zoom
           w *= zoom
         }
         c.save()
-        if (remove) c.globalAlpha *= 1 - ease(t, drop + 0.047, vanish)
+        if (remove) c.globalAlpha *= 1 - ease(t, lerp(drop, vanish, 0.74), vanish)
         film(x, y, w - gap, v.height * zoom, from, to)
         audio(x, y + (a.y - v.y) * zoom, w - gap, a.height * zoom, from, to)
         if (remove && t >= front) {
@@ -431,108 +396,62 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
         c.restore()
       }
     }
-    for (const [i, { at, id }] of splits.entries()) {
+    for (const { at, id } of splits) {
       const x = source(at)
-      const start = 0.237 + rank(i, splits.length) * 0.136,
-        hit = start + 0.044
-      const upper = wave.length ? a.y + a.height : v.y + v.height
-      const marker = stroke(i + 9, '切分', start, hit, [x, m.y + 1], [x, upper], id)
+      const { start, end: hit, hand: marker, b } = job('切分', id)
+      const upper = b[1]
       if (t >= start && t < 0.54) {
         const color = marker?.tone || '#f4f9ff'
-        line(x, m.y, x, lerp(m.y, upper, ramp(t, start, hit)), color, t > hit + 0.018 ? 1 : 2)
-        if (marker?.pressed) box(x - 8, marker.y - 2, 16, 4, 'white', 2)
+        line(x, m.y, x, marker?.y ?? lerp(m.y, upper, ease(t, start, hit)), color, t > hit + 0.018 ? 1 : 2)
+        if (marker) box(x - 8, marker.y - 2, 16, 4, 'white', 2)
       }
-      if (t >= 0.16 && t < start + 0.006) {
-        const v0 = origin(i, bank)
-        const approach = stroke(i + 9, '定位', start - 0.06, start - 0.002, v0, [x, m.y + 2], id)
-        if (approach?.pressed) {
-          line(x, r.y + r.height, x, upper, approach.tone + 'aa')
-          box(approach.x - 5, approach.y - 3, 10, 7, approach.tone)
-        }
+      const approach = worker('定位', id)
+      if (approach) {
+        line(x, r.y + r.height, x, upper, approach.tone + 'aa')
+        box(approach.x - 5, approach.y - 3, 10, 7, approach.tone)
       }
     }
-    for (const [i, p] of waste.entries()) {
+    for (const p of waste) {
       const x = source(p.from),
-        w = ((p.to - p.from) / N) * W
-      const at = 0.384 + rank(i, waste.length) * 0.1
-      const l = stroke(
-        i,
-        '选区',
-        at,
-        at + 0.052,
-        [x, v.y + v.height / 2],
-        [x + w, v.y + v.height / 2],
-        p.id
-      )
-      if (l?.pressed) box(x, v.y, l.x - x, a.y + a.height - v.y, l.tone + '33', 2, l.tone)
-      if (t > 0.425 && t < 0.549)
-        stroke(i + 19, '听检', at, 0.55, [x, a.y + a.height * 0.4], [x + w, a.y + a.height * 0.4], p.id)
+        l = worker('选区', p.id),
+        check = worker('听检', p.id)
+      if (l) box(x, v.y, l.x - x, a.y + a.height - v.y, l.tone + '33', 2, l.tone)
+      if (check) line(check.x, a.y, check.x, a.y + a.height, check.tone, 1.5)
     }
-    for (const [i, p] of keeps.entries()) {
+    for (const p of keeps) {
       const { from, to, at, id } = p
       const x = xmap(from, at),
         right = xmap(to, at + to - from),
         w = right - x
-      const q = rank(i, keeps.length)
-      const a0 = 0.414 + q * 0.09
-      const z = stroke(i + 11, '留段', a0, a0 + 0.063, [source(from), m.y + 6], [source(to), m.y + 6], id)
+      const { start: a0, end: a1, hand: z } = job('留段', id)
       if (t >= a0) {
-        const ww = w * ease(t, a0, a0 + 0.063)
+        const ww = w * ease(t, a0, a1)
         box(x, m.y, ww - 2, m.height, '#2b3949', 3, z?.pressed ? z.tone : null)
         text('↳ ' + (from / fps).toFixed(2) + 's', x + 6, m.y + m.height / 2, '#a9caea', 11, ww - 9)
       }
       for (const [j, row] of [v, ...(wave.length ? [a] : [])].entries()) {
-        const k = j === 0 ? 0.38 : 0.68,
-          yy = row.y + row.height * k
-        const hand = stroke(
-          i + 6 + j * 10,
-          j ? '声轨' : '吸附',
-          0.549,
-          0.722,
-          [lerp(source(from), source(to), k), yy],
-          [lerp(dest(at), dest(at + to - from), k), yy],
-          id
-        )
-        if (hand?.pressed) {
-          hand.x = x + w * k
-          hand.y = yy
+        const hand = (j && worker('声轨', id)) || worker('吸附', id)
+        if (hand) {
           box(x, row.y, w - 2, row.height, hand.tone + '14', 3, hand.tone)
           box(x, row.y + row.height * 0.26, 3, row.height * 0.48, hand.tone, 1)
           line(dest(at), r.y + r.height, dest(at), row.y + row.height, hand.tone + '80')
         }
-        const seek = 0.814 + q * 0.085 + j * 0.021
-        const monitor = stroke(
-          i + j * 11,
-          j ? '检查' : '预览',
-          seek,
-          seek + 0.067,
-          [x, yy],
-          [right - 1, yy],
-          id
-        )
-        if (monitor?.pressed) line(monitor.x, row.y, monitor.x, row.y + row.height, monitor.tone, 2)
+        const monitor = worker(j ? '检查' : '预览', id)
+        if (monitor) line(monitor.x, row.y, monitor.x, row.y + row.height, monitor.tone, 2)
       }
       if (wave.length && p.fade && t > 0.61) {
         for (let d = 0; d < 2; d++) {
-          const left = d === 0,
-            start = 0.694 + q * 0.108 + d * 0.025
-          const action = commands.get(p.fade)
-          const ms = Math.round(((left ? action.inSamples : action.outSamples) * 1000) / action.rate)
-          const anchor = left ? x : right - 2,
-            end = anchor + (left ? 1 : -1) * Math.max(4, Math.min(w * 0.45, (ms * fps * W) / (1000 * M)))
-          const y1 = a.y + 4,
-            y2 = a.y + a.height - 3
-          const p0 = stroke(
-            i + 8 + d * 8,
-            left ? '淡入' : '淡出',
+          const left = d === 0
+          const {
             start,
-            start + 0.048,
-            [anchor, y2],
-            [end, y1],
-            p.fade
-          )
+            end: hit,
+            a: [anchor, y2],
+            b: [end, y1],
+            hand: p0,
+            ms,
+          } = job(left ? '淡入' : '淡出', p.fade)
           if (t >= start && t < 0.95 && w > 8) {
-            const z = ease(t, start, start + 0.048)
+            const z = ease(t, start, hit)
             line(anchor, y2, lerp(anchor, end, z), lerp(y2, y1, z), '#a4e2ed', 1.4)
             box(lerp(anchor, end, z) - 2, lerp(y2, y1, z) - 2, 4, 4, '#d4f2f8')
             if (p0?.pressed) text(ms + ' ms', anchor + (left ? 5 : -38), y1 + 8, '#ecfcff', 10)
@@ -542,18 +461,13 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
     }
     // Place actual captions. Long programmes still draw every destination, but
     // only show a readable selection of simultaneous hands.
-    for (const [i, cue] of captions.entries()) {
-      const q = rank(i, captions.length)
-      const start = 0.578 + q * 0.215,
-        end = start + 0.087
-      if (t < start - 0.035) continue
+    for (const cue of captions) {
+      const { start, end, hand: p } = job('字幕', cue.seq)
+      if (t < start) continue
       const x = dest(cue.start * fps),
         w = Math.max(1, dest(cue.end * fps) - x - 1.5)
-      const originPoint = origin(i + 2, crew)
-      if (t < end && captions.length > 28 && i % Math.ceil(captions.length / 28) !== 0) continue
-      const p = stroke(i, '字幕', start, end, originPoint, [x + w * 0.35, s.y + s.height * 0.5], cue.seq)
-      if (t >= start && t < end && p) {
-        const ww = lerp(Math.min(155, w), w, smooth(p.u))
+      if (p) {
+        const ww = lerp(clamp(cue.text.length * 11 + 16, 55, 155), w, smooth(p.u))
         const xx = p.x - 0.35 * ww,
           yy = p.y - s.height * 0.5
         box(x, s.y, w, s.height, '#7669bc26', 3, p.tone)
@@ -562,15 +476,7 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
       } else if (t >= end) {
         box(x, s.y, w, s.height, '#504361', 3, '#827392')
         text(cue.text, x + 6, s.y + s.height / 2, '#f4eafe', 11, w - 10)
-        const p1 = stroke(
-          i + 20,
-          '对齐',
-          end,
-          end + 0.049,
-          [x, s.y + s.height * 0.7],
-          [x + w, s.y + s.height * 0.7],
-          cue.seq
-        )
+        const p1 = worker('对齐', cue.seq)
         if (p1?.pressed) line(p1.x, s.y, p1.x, s.y + s.height, p1.tone, 1.65)
       }
     }
@@ -582,36 +488,19 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
         ['reframe', closeups, v, '近景'],
       ]) {
         if (!lane || lane.height < 5) continue
-        for (const [i, action] of list.entries()) {
+        for (const action of list) {
           const graphic = group === 'graphic',
-            shot = action.shot,
-            scene = action.scene
-          const left = dest(graphic ? scene.start * fps : shot.at)
-          const right = dest(graphic ? scene.end * fps : shot.at + shot.frames)
-          const y = lane.y + lane.height - 3
-          const start = (graphic ? 0.685 : 0.721) + rank(i, list.length) * 0.175
-          const end = start + Math.min(0.06, 0.5 / list.length)
-          if (t < start - 0.035) continue
-          const hand =
-            i % Math.max(1, Math.ceil(list.length / 16)) === 0
-              ? stroke(
-                  i + (graphic ? 12 : 16),
-                  task,
-                  start,
-                  end,
-                  [left, y],
-                  [right, y],
-                  action.id,
-                  group + i
-                )
-              : null
+            shot = action.shot
+          const {
+            start,
+            end,
+            hand,
+            a: [left, y],
+            b: [right],
+          } = job(task, action.id)
           if (t < start) continue
-          const x = lerp(left, right, ease(t, start, end))
-          const color = hand?.pressed ? hand.tone : graphic ? '#e2b170' : '#7fb2e6'
-          if (hand?.pressed) {
-            hand.x = x
-            hand.y = y
-          }
+          const x = hand?.x ?? lerp(left, right, ease(t, start, end))
+          const color = hand ? hand.tone : graphic ? '#e2b170' : '#7fb2e6'
           box(left, y, Math.max(1, x - left - 1), 2, color, 1)
           if (hand?.pressed || x - left > 8) box(left, y - 3, 2, 5, color, 1)
           if (!graphic && x - left > 58) {
@@ -622,26 +511,15 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
       }
     // A placement travels from the exact asset card to its output lane.
     // All targets come from the same ledger passed into FFmpeg.
-    for (const [i, clip] of (tape.layers || []).entries()) {
-      const lane = rects[clip.track],
-        item = rects.assets?.[clip.asset + '-' + clip.revision] || rects.assets?.[clip.asset]
-      if (!lane?.width || !item) continue
-      const start = 0.582 + (clip.at / M) * 0.195 + (clip.track.startsWith('a') ? 0.009 : 0),
-        end = start + Math.min(0.106, 0.95 / tape.layers.length)
+    for (const clip of tape.layers || []) {
+      const lane = rects[clip.track]
+      const placement = job({ v2: '叠加', v3: '画中画', a2: '配乐', a3: '音效' }[clip.track], clip.seq)
+      if (!placement) continue
+      const { end, hand, item } = placement
       const x = dest(clip.at),
         w = Math.max(2, dest(clip.at + clip.frames) - x - 1),
         y = lane.y,
         h = lane.height
-      const hand = stroke(
-        i + 25,
-        { v2: '叠加', v3: '画中画', a2: '配乐', a3: '音效' }[clip.track],
-        start,
-        end,
-        middle(item.rect),
-        [x + w * 0.42, y + h * 0.5],
-        clip.seq,
-        'placed-' + clip.seq
-      )
       const tile = (x, y, w, h, tone) => {
         box(x, y, w, h, clip.track[0] === 'v' ? '#2e4562' : '#22444c', 4, tone)
         if (clip.track.startsWith('a') && item.wave?.length && w > 5) {
@@ -661,6 +539,10 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
           text(item.name, x + iw + 5, y + h / 2, '#f6f7ff', 11, w - iw - 10)
         }
       }
+      if (item.floating && t >= placement.start - 0.035 && t < placement.start + 0.014) {
+        const rect = item.rect
+        tile(rect.x, rect.y, rect.width, rect.height, hand?.tone || '#7699c3')
+      }
       if (hand?.pressed) {
         if (hand.u < 0.32) outlined(item.rect, hand.tone)
         const k = smooth(hand.u),
@@ -669,10 +551,9 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
         box(x, y, w, h, hand.tone + '17', 3, hand.tone)
         tile(hand.x - ww * 0.42, hand.y - hh * 0.5, ww, hh, hand.tone)
       } else if (t >= end) tile(x, y, w, h, '#7699c3')
-      snap('asset' + clip.seq, end, clip.track[0] === 'v' ? 857 : 674)
     }
     if (t > 0.89) {
-      const p = stroke(23, '验收', 0.899, 0.982, [L, r.y + 9], [L + W, r.y + 9], 999)
+      const p = worker('验收', 0)
       if (p)
         line(
           p.x,
@@ -683,13 +564,26 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
           1.4
         )
     }
-    const hands = [...active.values()].filter((p) => p.alpha > 0)
-    const short =
-      width < 750
-        ? hands.filter((h, i) => i % 3 === 0 || ['配乐', '叠加', '音效', '画中画'].includes(h.task))
-        : hands
-    for (const h of short) used.push([h.x - 2, h.y - 2, h.x + 11, h.y + 15])
-    for (const h of short) pointer(h)
-    return { active: short.length, phase: phaseAt(t) }
+    // Hover feedback is read-only. It never schedules a sound or a new edit.
+    for (const p of hands) {
+      if (p.kind !== 'c') continue
+      const { x, y, tone } = p
+      const hit = (row) =>
+        row && x >= row.x && x <= row.x + row.width && y >= row.y && y <= row.y + row.height
+      const row = [r, h, m, v, a].find(hit)
+      if (row) line(x, row.y, x, row.y + row.height, tone + 'bf', 1.5)
+      else {
+        const tile = [
+          ...rects.bank,
+          ...Object.values(rects.assets || {})
+            .filter((item) => !item.floating)
+            .map((item) => item.rect),
+        ].find(hit)
+        if (tile) outlined(tile, tone)
+      }
+    }
+    for (const p of hands) used.push([p.x - 3, p.y - 2, p.x + 19 * scale, p.y + 20 * scale])
+    for (const h of hands) pointer(h)
+    return { active: hands.length, phase: phaseAt(t) }
   }
 }

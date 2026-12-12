@@ -43,6 +43,7 @@ In this mode, the host and the browser use one library, proposal board and rende
 ### Selection and drafts
 
 - Call `swarm_studio` with an optional project UUID to open the editor. Without an ID, it follows the last opened or explicitly selected project. An empty session starts a bundled sample. The tool returns a [fullscreen MCP App](https://developers.openai.com/plugins/build/chatgpt-ui) and requests [loopback network access](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#extended-sandbox-permissions) for the local frame. Client versions and permissions vary.
+- In fullscreen, the app listens for [occluding rectangles](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#occluding-rects). It reserves space above a bottom composer and gives it back on collapse. A host that omits this extension gets the full frame.
 - `swarm_selection` returns `selected` (the editor selection with any linked file) and `references` (the current set of up to eight composer items). For a request about @ items use the explicit attachments first, then the live references. Do not substitute a selection for an attachment the user removed. Pass a project ID when known. Unsaved browser edits are marked `unsaved`. Check them with the user before committing a server-side plan.
 - [Composer search](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#composer-at-mentions) advertises `swarm_mentions`. Its query returns at most 30 MCP resource links. Read the chosen URI for exact IDs, project version, proposal revision, track and frame range. Re-select expired resources. The same caption may appear more than once, so inspect its output start frame too.
 - Inside compatible hosts, selection uses `ui/update-model-context`. Explicit pinning requires the [extended draft capability](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#prompt-target-and-send-behavior). The request sets `target: "active"` and `send: false`. The control stays hidden when that capability is unavailable. An ambiguous response is never retried.
@@ -102,7 +103,7 @@ The standalone CLI bridge is enabled by `cocut studio`. Without `--connect` a st
 
 ## Replay movie
 
-With a verified export open in Studio, use **导出 → 协作回放 / MP4**. The local command `cocut replay <project-uuid> --out /path/to/media/.cocut --from 0 --duration 16` uses the latest saved version. Pointer positions come from the frame decisions. The preview window plays a continuous excerpt. A replay can reveal outtakes, captions and source thumbnails even when the main cut excludes them. Review locally before sharing.
+With a verified export open in Studio, use **导出 → 协作回放 / MP4**. The local command `cocut replay <project-uuid> --out /path/to/media/.cocut --from 0 --duration 16` uses the latest saved version. The 60 fps cursor overlay follows the saved clip and caption positions. The source export keeps its original frame rate. The preview window plays a continuous excerpt. A replay can reveal outtakes, captions and source thumbnails even when the main cut excludes them. Review locally before sharing.
 
 ## Speech, graphic direction and Vlog
 

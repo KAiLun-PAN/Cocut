@@ -11,6 +11,12 @@
 | [FormCut](https://github.com/nodemode-dev/formcut) | 开源多轨编辑、MCP 与本机媒体处理。 | 先把口播、集锦、可核验的帧映射做好。 |
 | [另一款 Cocut](https://github.com/siennachen2002/cocut) 和 [AI Cut](https://github.com/heshengtao/ai-cut) | 已有相近名称和工作流。 | 本项目用完整名称「可剪 Cocut」，分享完整仓库地址和带所有者的包名。 |
 
+## 光标如何跟着剪辑记录走
+
+[Screen Swarm 的原始实现](https://github.com/currenttime/swarm-video-skill/blob/81f59ee91bc71c38a87a2be89c4ee8b2a43a81d2/assets/project/src/Swarm.tsx) 提供了箭头轮廓，以及移动、停留、点击的节奏。可剪将这些路径映射到当前素材库、时间线、检查器和播放控件。快速移动时的拖影取自前 2 帧和前 4 帧，切换动作时保留光标颜色和编号。
+
+[动作清单](../public/sequence.js) 确定素材版本、原片区间、剪点和输出位置。[手势](../public/gestures.js) 把这些位置换算成当前界面的坐标，[路径分配](../public/motion.js) 让同一枚光标从按下到松开都跟着片段。繁忙时优先展示取材、切分和移除。空闲时的移动用于衔接相邻动作，不会修改工程或发起模型请求。浏览器和 60 fps MP4 共用[绘制代码](../public/stage.js)。
+
 ## 如何分工
 
 1. 抽帧、静音检测、语音或字幕处理可同时读一份素材。工作线程只产出带源时间的证据。

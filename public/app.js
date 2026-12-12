@@ -1,3 +1,4 @@
+import { markPath } from './mark.js'
 import { storyboard } from './storyboard.js'
 import { captionsFor, combineDraft } from './changes.js'
 import { composer } from './composer.js'
@@ -9,6 +10,7 @@ import { swarm } from './swarm.js'
 import { roles, schedule, clear, point, unlock, beep } from './replay.js'
 const $ = (s) => document.getElementById(s),
   video = $('movie')
+$('cocutMark').setAttribute('d', markPath)
 let state = {},
   opt = {},
   view = 'cut',
@@ -970,7 +972,7 @@ $('playbackForm').onsubmit = async (e) => {
     const data = await api('playback', { version, from, duration, clicks }, id)
     if (target !== exporting) return
     output.replaceChildren()
-    const a = add(output, 'a', '', '下载回放 · ' + data.duration.toFixed(2) + ' 秒')
+    const a = add(output, 'a', '', '下载回放 · ' + data.duration.toFixed(2) + ' 秒 · ' + data.fps + ' fps')
     a.href = q('playback', id) + '&file=' + data.file + '&download'
     a.download = ''
     add(a, 'span', '', '↓')

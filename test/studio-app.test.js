@@ -12,12 +12,13 @@ const content = ['intro', 'end'].map((clip) =>
 )
 
 // Run the shipped MCP App under a tiny JSON-RPC host. Never open a real user's chat.
-async function harness({ messaging = true, decline = false } = {}) {
+async function harness({ messaging = true, decline = false, hostContext } = {}) {
   const requests = [],
     events = [],
     editor = { postMessage: (m) => events.push(structuredClone(m)) }
   const origin = 'https://chat.example'
-  let receive
+  let receive, resize
+  const style = {}
   function incoming(data, source = parent) {
     receive({ data: { jsonrpc: '2.0', ...data }, origin, source })
   }
@@ -30,7 +31,7 @@ async function harness({ messaging = true, decline = false } = {}) {
         experimental: messaging ? { 'openai/message': {} } : {},
         updateModelContext: { text: {} },
       }
-      const result = method === 'ui/initialize' ? { hostCapabilities } : {}
+      const result = method === 'ui/initialize' ? { hostCapabilities, hostContext } : {}
       queueMicrotask(() =>
         incoming(
           method === 'ui/message' && decline
@@ -40,13 +41,24 @@ async function harness({ messaging = true, decline = false } = {}) {
       )
     },
   }
-  runInNewContext(src, {
-    window: {
-      addEventListener(name, callback) {
-        if (name === 'message') receive = callback
-      },
+  const window = {
+    innerWidth: 1280,
+    innerHeight: 720,
+    addEventListener(name, callback) {
+      if (name === 'message') receive = callback
+      if (name === 'resize') resize = callback
     },
+  }
+  runInNewContext(src, {
+    window,
     document: {
+      documentElement: {
+        style: {
+          setProperty: (k, v) => {
+            style[k] = v
+          },
+        },
+      },
       getElementById: () => ({}),
       createElement: () => ({ contentWindow: { postMessage() {} }, remove() {} }),
       body: {
@@ -85,7 +97,7 @@ async function harness({ messaging = true, decline = false } = {}) {
   }
   await act('ready')
   assert.equal(events[0].pin, messaging)
-  return { requests, events, act, incoming }
+  return { requests, events, act, incoming, style, resize, window }
 }
 
 test('embedded selection is removable and pinning requests only the unsent active draft', async () => {
@@ -125,4 +137,36 @@ test('malformed content is ignored and a rejected draft is never retried or repo
   assert.equal(requests.filter((x) => x.method === 'ui/message').length, 1)
   assert.equal(events.at(-1).type, 'error')
   assert.ok(!events.some((x) => x.type === 'pinned'))
+})
+
+test('fullscreen host keeps the timeline clear as its native composer moves or collapses', async () => {
+  const slot = 'openai/occludingRects'
+  const composer = { x: 120, y: 520, width: 640, height: 96 }
+  const { incoming, style, window, resize, events, act } = await harness({
+    hostContext: { [slot]: [composer] },
+  })
+  const gap = () => style['--composer-gap']
+  assert.equal(gap(), '208px')
+  await act('context')
+  const change = (params) => incoming({ method: 'ui/notifications/host-context-changed', params })
+  change({ theme: 'dark' })
+  assert.equal(gap(), '208px')
+  window.innerHeight = 780
+  resize()
+  assert.equal(gap(), '268px')
+  change({
+    [slot]: [
+      { ...composer, y: 660 },
+      { ...composer, x: 1500 },
+      { ...composer, y: 20 },
+      null,
+      { x: 0, y: 0 },
+    ],
+  })
+  assert.equal(gap(), '128px')
+  assert.equal(events.length, 1)
+  change({ [slot]: [], 'openai/modelContext': { content: content.slice(0, 1) } })
+  assert.equal(gap(), '0px')
+  assert.deepEqual(events.at(-1), { type: 'removed', keys: ['clip/intro'] })
+  assert.equal((await harness()).style['--composer-gap'], undefined)
 })

@@ -75,6 +75,7 @@ export function composer({ read, bin, api, toast, reveal }) {
       sync()
     }
   })
+  document.body.classList.toggle('embedded', !!host)
   function show(open, focus = false) {
     bar.hidden = !open
     document.body.classList.toggle('composing', open)

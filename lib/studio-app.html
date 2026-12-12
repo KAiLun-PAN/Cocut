@@ -18,7 +18,7 @@
       }
       iframe {
         width: 100%;
-        height: 100dvh;
+        height: calc(100dvh - var(--composer-gap, 0px));
         border: 0;
         display: block;
       }
@@ -75,6 +75,32 @@
         ready = false,
         current = [],
         queue = Promise.resolve()
+      // A fullscreen host may place its own composer on top of the tracks.
+      // Rectangles are relative to this outer viewport, not the inner editor.
+      let occlusion = []
+      function fitEditor() {
+        const w = window.innerWidth,
+          h = window.innerHeight
+        let gap = 0
+        for (const rect of occlusion) {
+          if (!rect) continue
+          const { x, y, width, height } = rect
+          if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) continue
+          if (x >= w || x + width <= 0 || y >= h || y + height / 2 < h * 0.5) continue
+          gap = Math.max(gap, h - y + 8)
+        }
+        document.documentElement.style.setProperty(
+          '--composer-gap',
+          Math.ceil(Math.min(gap, h * 0.5)) + 'px'
+        )
+      }
+      function fitHost(context) {
+        if (!context || !Object.hasOwn(context, 'openai/occludingRects')) return
+        const rects = context['openai/occludingRects']
+        occlusion = Array.isArray(rects) ? rects : []
+        fitEditor()
+      }
+      window.addEventListener('resize', fitEditor)
       function send(msg) {
         parent.postMessage(
           { jsonrpc: '2.0', ...msg },
@@ -218,10 +244,9 @@
           } catch {
             fail('剪辑台暂时不可用。请重新打开可剪。')
           }
-        } else if (
-          method === 'ui/notifications/host-context-changed' &&
-          Object.hasOwn(params, 'openai/modelContext')
-        ) {
+        } else if (method === 'ui/notifications/host-context-changed' && params) {
+          fitHost(params)
+          if (!Object.hasOwn(params, 'openai/modelContext')) return
           const context = params['openai/modelContext']
           if (!current.length || (context && !context.content)) return
           const keys = (context?.content || []).map(refKey).filter(Boolean)
@@ -244,6 +269,7 @@
       })
         .then((result) => {
           hostCaps = result.hostCapabilities || {}
+          fitHost(result.hostContext)
           send({ method: 'ui/notifications/initialized', params: {} })
         })
         .catch(() => fail('请从支持 MCP Apps 的客户端打开可剪。'))

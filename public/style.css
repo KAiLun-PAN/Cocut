@@ -729,19 +729,22 @@ p {
   left: 0;
   color: var(--tone);
   filter: drop-shadow(0 3px 4px #0006);
-  transition:
-    transform 0.36s cubic-bezier(0.2, 0.76, 0.32, 1),
-    opacity 0.3s;
+  transition: transform var(--travel, 260ms) cubic-bezier(0.65, 0, 0.35, 1);
   will-change: transform;
 }
 .pointer svg {
-  width: 21px;
-  height: 24px;
+  width: 24px;
+  height: 28px;
+  transform: translate(-2px, -2px);
+  transform-origin: 2px 2px;
+}
+.pointer.pressed svg {
+  transform: translate(-2px, -2px) scale(0.94);
 }
 .pointer b {
   position: absolute;
-  left: 15px;
-  top: 19px;
+  left: 14px;
+  top: 16px;
   background: var(--tone);
   color: #11151c;
   padding: 4px 9px;
@@ -761,14 +764,14 @@ p {
   height: 10px;
   border: 2px solid var(--tone);
   border-radius: 50%;
-  animation: ping 0.48s ease-out forwards;
+  animation: ping 0.14s ease-out forwards;
 }
 @keyframes ping {
   from {
     transform: scale(0.5);
   }
   to {
-    transform: scale(4);
+    transform: scale(2.2);
     opacity: 0;
   }
 }

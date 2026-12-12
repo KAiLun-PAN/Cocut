@@ -1,8 +1,10 @@
-# Cocut · 可剪
+# <img src="public/cocut.svg" width="30" height="30" alt=""> Cocut · 可剪
 
 An open-source, local-first video editor for speech and scenic montages. Preview non-destructive cuts in your browser or edit through Codex, Claude Code and other MCP clients. No Cocut account or paid model is required.
 
-[![Cocut interactive editor](docs/studio.jpg)](docs/workbench.gif)
+[![Cocut interactive editor](docs/workbench.gif)](docs/studio.jpg)
+
+The sample replay reconstructs 45 recorded editing operations in 15.75 seconds. The cursor paths adapt to the visible editor, with up to 28 pointers on a wide display. See the project log for actual task and model activity. Run `node scripts/preview.js` to regenerate the GIF, cover and 60 fps MP4.
 
 ## Try the sample
 

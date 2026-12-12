@@ -44,7 +44,12 @@ header .brand {
   letter-spacing: -0.65px;
   margin: 0;
 }
-#brand > svg {
+#brand .brandMark {
+  width: 19px;
+  height: 19px;
+  margin-right: 2px;
+}
+#brand > svg:not(.brandMark) {
   width: 13px;
   color: #8a8a8e;
 }
@@ -414,6 +419,22 @@ aside,
 #summary {
   display: none;
 }
+body.showtime #bank {
+  gap: 8px;
+}
+body.showtime #bank .replaySource {
+  order: -1;
+}
+body.showtime #bank .assetTile {
+  height: clamp(42px, 7.5vh, 86px);
+  aspect-ratio: auto;
+}
+body.showtime .mediaName {
+  margin-top: 3px;
+}
+body.stageReview .review > * {
+  visibility: hidden;
+}
 body.draft #summary,
 body.pending #summary,
 body.showtime #summary {
@@ -636,13 +657,20 @@ body.editView:not(.showtime) #tracks > .empty:before {
   main {
     display: contents;
   }
+  body {
+    --narrow-tracks: clamp(222px, 38dvh, 302px);
+  }
+  body.composing {
+    --narrow-draft: 64px;
+  }
   .viewer {
     order: 1;
-    min-height: 44vh;
+    height: clamp(172px, calc(100dvh - 56px - var(--narrow-tracks) - var(--narrow-draft, 0px)), 490px);
+    min-height: 0;
   }
   .timeline {
     order: 2;
-    height: 302px;
+    height: var(--narrow-tracks);
   }
   .bin {
     order: 3;
@@ -674,11 +702,59 @@ body.editView:not(.showtime) #tracks > .empty:before {
     gap: 5px;
   }
 }
+/* Keep the pointer, its tile and all drop targets together in a narrow host. */
+@media (max-width: 820px) {
+  body.showtime {
+    height: 100dvh;
+    min-height: 426px;
+    --narrow-tracks: clamp(239px, 43dvh, 320px);
+  }
+  body.showtime .viewer {
+    flex: 1;
+  }
+  body.showtime .bin {
+    order: 0;
+    flex: none;
+    height: clamp(50px, 9dvh, 72px);
+  }
+  body.showtime .bin .scroll {
+    padding: 4px 8px;
+    overflow: hidden;
+  }
+  body.showtime #bank {
+    display: flex;
+    justify-content: center;
+    height: 100%;
+  }
+  body.showtime #bank .replaySource {
+    flex: 1;
+    max-width: 124px;
+    min-width: 0;
+  }
+  body.showtime #bank .assetTile {
+    height: 100%;
+  }
+  body.showtime .transport {
+    min-height: 34px;
+  }
+  body.showtime #composer,
+  body.showtime #chatToggle,
+  body.showtime.properties main .review,
+  body.showtime .viewer > .bar,
+  body.showtime .bin > .bar,
+  body.showtime .bin #drop,
+  body.showtime .bin #apply,
+  body.showtime #bank .assetCard:not(.replaySource),
+  body.showtime #bank .mediaName,
+  body.showtime #bank .insertMedia {
+    display: none;
+  }
+}
 @media (max-width: 605px) {
   #swarm span,
   #download span,
   #libraryToggle,
-  #brand > svg {
+  #brand > svg:not(.brandMark) {
     display: none;
   }
   header {
@@ -859,6 +935,17 @@ body.showtime.placing .labels [class^='m'] {
 }
 
 /* The local draft occupies its own row, never covers a track while dragging. */
+@media (min-width: 821px) {
+  body.embedded {
+    min-height: 445px;
+  }
+  body.embedded:not(.showtime) {
+    --timeline-height: clamp(202px, 36vh, 340px);
+  }
+  body.embedded.showtime.placing {
+    --timeline-height: clamp(257px, 42vh, 395px);
+  }
+}
 body.composing {
   grid-template-rows: 49px minmax(0, 1fr) var(--timeline-height) auto;
 }
