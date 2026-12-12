@@ -13,7 +13,7 @@
 
 ## 光标如何跟着剪辑记录走
 
-光标外形参考 [Swarm Rebuild 的演示](https://github.com/DhvanilPatel/swarm-cursors/tree/eef4b5e38dcfe30064d5272d8ce5ee738d855f80)。保留朝左上的尖头、两条直边和无尾柄的轮廓，两翼之间用一条相切的内凹圆弧连接。[同一条矢量路径](../public/mark.js)用于品牌标志、拖放光标和协作回放。按下时以尖端为中心缩放，点击位置保持不动。
+光标外形参考 [Swarm Rebuild 的演示](https://github.com/DhvanilPatel/swarm-cursors/tree/eef4b5e38dcfe30064d5272d8ce5ee738d855f80)。保留朝左上的尖头、两条直边和无尾柄的轮廓，两翼之间用一条相切的内凹圆弧连接。[同一条矢量路径](../public/mark.js)用于拖放光标、协作回放和标志。左上角的[中英文字标](../public/wordmark.svg)和[应用图标](../public/cocut.svg)把这个轮廓旋转到正右方，像播放键。按下时以尖端为中心缩放，点击位置保持不动。
 
 [Screen Swarm 的原始实现](https://github.com/currenttime/swarm-video-skill/blob/81f59ee91bc71c38a87a2be89c4ee8b2a43a81d2/assets/project/src/Swarm.tsx) 提供了移动、停留、点击的节奏。可剪将这些路径映射到当前素材库、时间线、检查器和播放控件。快速移动时的拖影取自前 2 帧和前 4 帧，切换动作时保留光标颜色和编号。
 

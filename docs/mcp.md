@@ -2,6 +2,30 @@
 
 Cocut exposes local stdio MCP tools and a loopback Studio. One process owns each board. Use one host session for parallel proposals. If your host starts independent child processes, have them return structured proposals to the coordinator and submit them through the original connection.
 
+## Codex desktop plugin
+
+Run from a folder containing only footage the agent is authorized to access. You need Node.js 22.14 or later, npm and a [Codex CLI with local plugin support](https://developers.openai.com/plugins/build/plugins). Preview the changes with the first command. Use the second to install and run.
+
+~~~sh
+npx -y github:KAiLun-PAN/Cocut studio --app --dry-run
+npx -y github:KAiLun-PAN/Cocut studio --app
+~~~
+
+The installer adds a local marketplace named `cocut-local` and installs `cocut@cocut-local` via the official CLI. Its private catalog under `~/.cocut/desktop` contains a Node stdio bridge, icon and manifest with the absolute media root. The plugin reads the current endpoint from that folder on each call. It carries no footage, credentials or npm cache paths. Repeating the command binds this local plugin to the chosen directory. Keep the Studio process running. If a matching `cocut --connect` registration already supplies the editing tools, the plugin provides only the panel and resource search. Otherwise the plugin provides the editing tools too.
+
+- For an existing Studio with the current version, run `cocut install codex --app --root "$PWD"` after a global install. An older Studio must be restarted to load the matching UI and routes. Use `cocut studio --app --resume <project-uuid>` after stopping it to open a saved project.
+- To stay in an existing conversation, ask Codex to call `swarm_studio` there. Opening the plugin directly uses the [global entrypoint’s own thread](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#global-entrypoint). Reconnect Codex after installation and check Device access for loopback network permission.
+- **Codex 全屏** in the connected browser uses the [desktop deep link](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#deep-links). It carries a project UUID and a single-use handle. Text and validated references stay in Studio memory for up to two minutes. Only the embedded editor can claim them. A changed project, version, or stale reference invalidates the request. Apply unsaved edits first. The original text remains in the browser if the launch is blocked or the host lacks draft support.
+- Use `cocut doctor --app` from the same folder to inspect the installed version, binding and Studio status. `lastConnection` records the most recent embedded editor handshake since Studio started. It reports whether the host advertised context and unsent drafts and whether it initialized in fullscreen. It contains no prompt, path or selection. It cannot confirm that the tab is still open or that the native composer rendered a chip.
+- The installer, stdio transport and protocol have automated coverage. Native menus, attachments and navigation depend on the desktop build. If the editor is unavailable, open the local Studio URL and ask a connected host to read `swarm_selection`.
+
+To remove this plugin and its dedicated marketplace, run the following. Existing standalone MCP registrations and media stay in place.
+
+~~~sh
+codex plugin remove cocut@cocut-local
+codex plugin marketplace remove cocut-local
+~~~
+
 ## Registration
 
 First install Cocut to a stable location. A registration created inside a disposable `npx` cache can disappear during cleanup. Run the following from a directory containing only footage the agent may access.
@@ -47,7 +71,7 @@ In this mode, the host and the browser use one library, proposal board and rende
 - `swarm_selection` returns `selected` (the editor selection with any linked file) and `references` (the current set of up to eight composer items). For a request about @ items use the explicit attachments first, then the live references. Do not substitute a selection for an attachment the user removed. Pass a project ID when known. Unsaved browser edits are marked `unsaved`. Check them with the user before committing a server-side plan.
 - [Composer search](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#composer-at-mentions) advertises `swarm_mentions`. Its query returns at most 30 MCP resource links. Read the chosen URI for exact IDs, project version, proposal revision, track and frame range. Re-select expired resources. The same caption may appear more than once, so inspect its output start frame too.
 - Inside compatible hosts, selection uses `ui/update-model-context`. Explicit pinning requires the [extended draft capability](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#prompt-target-and-send-behavior). The request sets `target: "active"` and `send: false`. The control stays hidden when that capability is unavailable. An ambiguous response is never retried.
-- In a regular tab, **Codex 新草稿** uses a [new-chat deep link](https://learn.chatgpt.com/docs/app/commands#deep-links). It includes the project directory, typed request and name of a local selection snapshot. Browser support varies. For an existing connected chat, select in Studio and ask it to read `swarm_selection`. Live selection updates never include what the user typed.
+- In a regular tab without a desktop binding, **Codex 新草稿** uses a [new-chat deep link](https://learn.chatgpt.com/docs/app/commands#deep-links). It includes the project directory, typed request and name of a local selection snapshot. Browser support varies. For an existing connected chat, select in Studio and ask it to read `swarm_selection`. Live selection updates never include what the user typed.
 
 See the [connected transport test](../test/references.test.js) and [host protocol tests](../test/studio-app.test.js).
 

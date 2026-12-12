@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdtemp, realpath, readFile, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, readFile, writeFile, rm, stat } from 'node:fs/promises'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import {
@@ -14,6 +14,7 @@ import {
   searchRefs,
   maxRefs,
 } from '../public/references.js'
+import { desktopManifest, studioStatus, pluginId } from '../lib/desktop.js'
 import { captureReferences, currentReferences } from '../lib/draft.js'
 import { studio } from '../lib/studio.js'
 import { sample } from '../lib/options.js'
@@ -122,7 +123,7 @@ test(
     await client.connect(transport)
     const tools = (await client.listTools()).tools
     const tool = tools.find((o) => o.name === 'swarm_studio')
-    assert.deepEqual(tool._meta['openai/ui'].entrypoints, [{ type: 'thread' }])
+    assert.deepEqual(tool._meta['openai/ui'].entrypoints, [{ type: 'thread' }, { type: 'global' }])
     const search = client.getServerCapabilities().extensions['openai/mentions'].searchTool
     assert.equal(search, 'swarm_mentions')
     const call = (name, args = {}) => client.callTool({ name, arguments: args })
@@ -171,11 +172,44 @@ test(
     )
     const { key } = JSON.parse(await readFile(join(dir, 'studio.json')))
     assert.ok(!JSON.stringify(page).includes(key))
+    const frameHeader = { 'X-Cocut-Frame': new URL(frame).pathname.split('/').at(-1) }
+    assert.deepEqual(await studioStatus(root), { studio: true, lastConnection: null })
+    const flags = { context: true, draft: false, fullscreen: true }
+    assert.ok(!(await post('desktop-ready', flags)).ok)
+    assert.ok(!(await post('desktop-ready', { ...flags, note: 'ignored' }, frameHeader)).ok)
+    assert.ok((await post('desktop-ready', flags, frameHeader)).ok)
+    const { lastConnection } = await studioStatus(root)
+    assert.ok(Date.parse(lastConnection.at))
+    assert.deepEqual(lastConnection, { at: lastConnection.at, ...flags })
+    assert.ok(!(await post('desktop-status', {})).ok)
+    assert.equal((await post('desktop-take', { token: 'invalid' })).status, 403)
     assert.ok(!(await post('mcp', {})).ok)
     assert.ok(!(await post('mcp', {}, { 'X-Cocut-Producer': key, Origin: new URL(app.url).origin })).ok)
     await job.done
     assert.equal(job.status, 'ready', job.error)
+    const panel = new Client({ name: 'cocut-app', version: '1.0.0' })
+    t.after(() => panel.close())
+    const server = desktopManifest(root, true)['plugins/cocut/mcp.json'].mcpServers['cocut-studio']
+    const [bridge, ...args] = server.args
+    await panel.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [resolve('lib', bridge.split('/').at(-1)), ...args],
+      })
+    )
+    assert.deepEqual((await panel.listTools()).tools.map((x) => x.name).sort(), [
+      'swarm_mentions',
+      'swarm_studio',
+    ])
+    assert.equal(
+      (await panel.callTool({ name: 'swarm_studio', arguments: {} })).structuredContent.project,
+      job.id
+    )
+    assert.equal((await panel.readResource({ uri: tool._meta.ui.resourceUri })).contents[0].text, ui.text)
+    assert.equal((await get('wordmark.svg')).status, 200)
     const state = await (await get('state')).json()
+    assert.equal(state.desktop, undefined)
+    assert.equal((await post('desktop-open', {})).ok, false)
     const rows = references({ state, draft: state.edit })
     const intro = rows.find((x) => x.ref.clip === 'intro').ref
     const sound = rows.find((x) => x.ref.clip === 'bell').ref
@@ -188,6 +222,36 @@ test(
       from: intro.from,
     }
     const input = { version: 1, revision: 0, refs: [sound, intro] }
+    // Mimic just the local installation files. CI never needs a Codex login.
+    const before = process.env.COCUT_HOME
+    process.env.COCUT_HOME = join(root, 'config')
+    t.after(() => {
+      if (before == null) delete process.env.COCUT_HOME
+      else process.env.COCUT_HOME = before
+    })
+    const catalog = join(process.env.COCUT_HOME, 'desktop')
+    const directory = join(catalog, 'plugins', 'cocut')
+    await mkdir(directory, { recursive: true })
+    await writeFile(
+      join(directory, 'mcp.json'),
+      JSON.stringify(desktopManifest(root, true)['plugins/cocut/mcp.json'])
+    )
+    await writeFile(
+      join(catalog, 'studio-binding.json'),
+      JSON.stringify({ root, pluginId, installed: true, directory })
+    )
+    const note = 'A local unsent test request'
+    const { url } = await (await post('desktop-open', { ...input, note })).json()
+    assert.equal((await (await get('state')).json()).desktop, true)
+    const token = new URL(url).searchParams.get('path').split('/').at(-1)
+    assert.equal((await post('desktop-take', { token })).status, 403)
+    assert.deepEqual(await (await post('desktop-take', { token }, frameHeader)).json(), {
+      project: job.id,
+      ...input,
+      note,
+    })
+    assert.equal((await post('desktop-take', { token }, frameHeader)).ok, false)
+    assert.ok(!(await (await get('state')).text()).includes(note))
     const sibling = app.start(app.register(await sample()), false)
     await sibling.done
     assert.equal(app.active.id, sibling.id)

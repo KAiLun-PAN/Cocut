@@ -38,6 +38,16 @@ Open **导出 → 协作回放 / MP4** or run `cocut replay <project-uuid> --fro
 
 ## Shared editing
 
+**Codex desktop plugin preview.** Run this in a dedicated media directory with Node 22.14+ and a Codex CLI that supports local plugin marketplaces.
+
+```sh
+npx -y github:KAiLun-PAN/Cocut studio --app
+```
+
+Keep the terminal open. Ask Codex to open Cocut in the current thread, or open **可剪 Cocut** from Plugins to use the plugin’s own thread. You may need to restart Codex after the initial install. The fullscreen view, native composer, selection attachments and access to the local frame require host support. [Setup, diagnostics and removal](docs/mcp.md#codex-desktop-plugin).
+
+### MCP without the plugin
+
 To connect Codex to an existing Studio, install Cocut in a stable location. Run the following in a dedicated media folder with the Codex CLI available. Leave off the last `&& cocut studio` if Studio is already running in that folder.
 
 ```sh

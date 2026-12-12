@@ -11,6 +11,8 @@ import { modelTeam } from '../lib/team.js'
 import { studio } from '../lib/studio.js'
 
 const help = `可剪 Cocut · local video editor
+  cocut studio --app [--root media-directory] [--dry-run]
+  cocut doctor --app [--root media-directory]
   cocut studio [input.mp4] [--resume project-uuid] [--srt subtitles.srt] [--port 0] [--asr]
   cocut montage first.mp4 second.mp4 [...files] [--target 18] [--music scenic|soul|talk|off]
                      [--aspect auto|landscape|portrait|square] [--out directory]
@@ -25,6 +27,7 @@ const help = `可剪 Cocut · local video editor
                      [--plan options.json] [--out directory] [--serial]
                      [--agents team|solo] [--brief "..."]
   cocut mcp --root media-directory [--asr | --connect]
+  cocut install codex --app --root media-directory [--dry-run]
   cocut install codex|claude --root media-directory [--asr | --connect] [--dry-run]
   cocut asset begin|progress|finish|fail|add|list|timeline|place [--name ... --asset id --code file --file file --progress 50 --out .cocut]
   cocut selected [--out .cocut]
@@ -53,6 +56,7 @@ async function main() {
       root: string,
       resume: string,
       connect: bool,
+      app: bool,
       from: string,
       duration: string,
       asset: string,
@@ -87,6 +91,18 @@ async function main() {
     console.log(help)
     return
   }
+  if (v.app && command === 'doctor') {
+    const { desktopStatus } = await import('../lib/desktop.js')
+    console.log(JSON.stringify(await desktopStatus(v.root || process.cwd()), null, 2))
+    return
+  }
+  if (v.app && command !== 'studio') {
+    if (command !== 'install' || file !== 'codex' || rest.length || v.asr)
+      throw Error('Use cocut install codex --app --root /path/to/studio')
+    const { installDesktop } = await import('../lib/desktop.js')
+    console.log(JSON.stringify(await installDesktop(v.root, v['dry-run']), null, 2))
+    return
+  }
   if (v.connect && (v.asr || !['mcp', 'install'].includes(command)))
     throw Error('--connect attaches to a running studio. Use --asr on the studio if necessary.')
   if (command === 'replay') {
@@ -112,23 +128,56 @@ async function main() {
     console.log(JSON.stringify(output, null, 2))
     return
   }
+  const mediaRoot = resolve(v.root || process.cwd())
+  const root = resolve(v.out || (v.app ? join(mediaRoot, '.cocut') : '.cocut'))
+  async function prepareDesktop() {
+    if (!v.app) return false
+    const { installDesktop, studioStatus } = await import('../lib/desktop.js')
+    if (root !== join(mediaRoot, '.cocut'))
+      throw Error('The local plugin connects to <media-directory>/.cocut')
+    if (v['dry-run']) {
+      console.log(JSON.stringify(await installDesktop(mediaRoot, true), null, 2))
+      return true
+    }
+    const { studio: running, legacy } = await studioStatus(mediaRoot)
+    if (legacy)
+      throw Error(
+        'An older Studio is running in this directory. Save your edits and restart it to use --app.'
+      )
+    if (running && (file || v.resume || v.port))
+      throw Error(
+        'Studio is already running here. Import the clip in the existing window or stop that Studio first.'
+      )
+    const result = await installDesktop(mediaRoot)
+    console.log('可剪 Cocut  ' + result.appUri)
+    console.log('打开 Codex 中的可剪插件。如果插件尚未出现，重新连接 Codex。')
+    if (running) console.log('已连接这个素材目录中运行的剪辑台。')
+    return running
+  }
   if (command === 'montage' || (command === 'studio' && rest.length)) {
     if (!file || !rest.length) throw Error('Choose at least two videos in story order')
     const unknown = Object.keys(v).filter(
       (k) =>
-        !['root', 'out', 'target', 'aspect', 'music', ...(command === 'studio' ? ['port'] : [])].includes(k)
+        ![
+          'root',
+          'out',
+          'target',
+          'aspect',
+          'music',
+          ...(command === 'studio' ? ['port', 'app', 'dry-run'] : []),
+        ].includes(k)
     )
     if (unknown.length) throw Error('Unsupported montage flag --' + unknown[0])
     const { montageSource } = await import('../lib/montage.js')
-    const root = resolve(v.out || '.cocut')
     const initial = montageSource([file, ...rest], {
       target: v.target == null ? undefined : Number(v.target),
       music: v.music,
       aspect: v.aspect,
     })
+    if (await prepareDesktop()) return
     const app = await studio({
       root,
-      mediaRoot: v.root || process.cwd(),
+      mediaRoot,
       initial,
       port: Number(v.port || 0),
       producer: command === 'studio',
@@ -286,7 +335,7 @@ async function main() {
   source.threshold = threshold
   source.serial = v.serial
   if (v.agents) source.agents = { mode: v.agents, brief: v.brief }
-  const root = resolve(v.out || '.cocut')
+  if (await prepareDesktop()) return
   await mkdir(root, { recursive: true })
   if (command === 'studio') {
     source.extras =
@@ -299,7 +348,7 @@ async function main() {
     const app = await studio({
       root,
       resume: v.resume,
-      mediaRoot: v.root || process.cwd(),
+      mediaRoot,
       producer: true,
       port: Number(v.port || 0),
       allowAsr: !!v.asr,

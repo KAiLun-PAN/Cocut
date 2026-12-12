@@ -986,16 +986,6 @@ header button {
   width: 26px;
   color: #edf8ff;
 }
-.brand em {
-  font:
-    750 17px -apple-system,
-    BlinkMacSystemFont,
-    sans-serif;
-  color: #f3f5f7;
-  margin-left: -1px;
-  align-self: center;
-  letter-spacing: -0.65px;
-}
 .privacy i {
   background: #9ba5b0;
   width: 5px;
@@ -1277,8 +1267,7 @@ aside,
 }
 @media (max-width: 630px) {
   .privacy,
-  header #name,
-  .brand em {
+  header #name {
     display: none;
   }
 }

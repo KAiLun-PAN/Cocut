@@ -57,6 +57,8 @@ async function api(route, payload, id) {
     payload || route === 'selection'
       ? { method: 'POST', headers: { 'X-Cocut': '1' }, body: JSON.stringify(payload) }
       : {}
+  if (payload && (route === 'desktop-ready' || route === 'desktop-take'))
+    init.headers['X-Cocut-Frame'] = location.pathname.split('/').at(-1)
   const r = await fetch(q(route, id), init),
     data = await r.json()
   if (!r.ok) throw Object.assign(Error(data.error || '操作失败'), { status: r.status })
@@ -1322,6 +1324,10 @@ const channel = new EventSource('events')
 channel.onmessage = (msg) => {
   const { id, type, event } = JSON.parse(msg.data)
   if (pinned && pinned !== id) return
+  if (type === 'desktop-ready') {
+    if (id === clientId) chat.connected(event)
+    return
+  }
   if (type === 'asset' || type === 'selection') {
     if (id === clientId) bin.receive(type, event)
     return

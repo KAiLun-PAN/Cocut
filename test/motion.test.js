@@ -52,11 +52,16 @@ function trace() {
   return { jobs, sample }
 }
 
-test('the brand and flying pointers share a northwest tip and one concave arc between the wings', async () => {
+test('the play mark faces right while flying pointers keep their northwest tip and curved recess', async () => {
   const icon = await readFile(new URL('../public/cocut.svg', import.meta.url), 'utf8')
   const studio = await readFile(new URL('../public/index.html', import.meta.url), 'utf8')
-  assert.ok(icon.includes('d="' + markPath + '"'))
-  assert.equal(studio.match(/<use href="#cocutMark"/g)?.length, 2)
+  const logo = await readFile(new URL('../public/wordmark.svg', import.meta.url), 'utf8')
+  for (const svg of [icon, logo]) {
+    assert.ok(svg.includes('d="' + markPath + '"'))
+    assert.ok(svg.includes('rotate(130.245)'))
+  }
+  assert.match(studio, /<img src="wordmark.svg"/)
+  assert.match(studio, /<use href="#cocutMark" stroke="white"/)
   const c = createCanvas(56, 56).getContext('2d')
   const path = new Path2D(markPath)
   const inside = (x, y) => c.isPointInPath(path, x, y)

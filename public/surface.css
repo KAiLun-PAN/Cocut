@@ -34,22 +34,13 @@ header .brand {
   padding: 0 1px;
   gap: 6px;
 }
-.brand em {
-  font:
-    720 18px -apple-system,
-    BlinkMacSystemFont,
-    'Helvetica Neue',
-    sans-serif;
-  color: inherit;
-  letter-spacing: -0.65px;
-  margin: 0;
-}
 #brand .brandMark {
-  width: 19px;
-  height: 19px;
-  margin-right: 2px;
+  display: block;
+  height: 22px;
+  width: auto;
+  flex: none;
 }
-#brand > svg:not(.brandMark) {
+#brand > svg {
   width: 13px;
   color: #8a8a8e;
 }
@@ -695,9 +686,6 @@ body.editView:not(.showtime) #tracks > .empty:before {
     text-overflow: ellipsis;
     overflow: hidden;
   }
-  .brand em {
-    display: block;
-  }
   .timeline .bar {
     gap: 5px;
   }
@@ -754,7 +742,7 @@ body.editView:not(.showtime) #tracks > .empty:before {
   #swarm span,
   #download span,
   #libraryToggle,
-  #brand > svg:not(.brandMark) {
+  #brand > svg {
     display: none;
   }
   header {
@@ -763,6 +751,9 @@ body.editView:not(.showtime) #tracks > .empty:before {
   }
   #brand {
     margin: 0 2px 0 0;
+  }
+  #brand .brandMark {
+    height: clamp(16px, 5vw, 20px);
   }
   #download,
   #swarm {
@@ -821,12 +812,6 @@ body.editView:not(.showtime) #tracks > .empty:before {
 }
 #tracks .extra .clip img {
   max-width: 100%;
-}
-
-#brand em {
-  font-size: 16px;
-  font-weight: 620;
-  letter-spacing: -0.25px;
 }
 
 .assetTile {

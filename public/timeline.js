@@ -591,7 +591,9 @@ export function timeline({
     for (const side of ['left', 'right']) put(node, 'i', 'edge').dataset.side = side
     node.onpointerdown = (e) => drag(e, c, node)
     node.onkeydown = (e) => {
-      if (e.code === 'Enter') {
+      if (e.code === 'Enter' || e.code === 'Space') {
+        e.preventDefault()
+        e.stopPropagation()
         select(c, true, e)
         seek('cut', c.at / fps())
       }
@@ -642,14 +644,22 @@ export function timeline({
     for (const [i, node] of [...$('subs').querySelectorAll('.sub')].entries()) {
       const cue = ed.captions[i]
       if (!cue) continue
-      node.onpointerdown = (e) => {
+      node.tabIndex = 0
+      node.setAttribute('role', 'button')
+      node.setAttribute('aria-label', '字幕 ' + cue.id + ' · ' + clock(cue.start) + ' · ' + cue.text)
+      const selectCaption = (e) => {
         e.stopPropagation()
+        e.preventDefault()
         chooseCaption(cue, e)
         tab('script')
         seek('cut', cue.start)
         const input = document.querySelector('[data-cue="' + cue.id + '"] textarea')
         input?.focus()
         input?.scrollIntoView({ block: 'nearest' })
+      }
+      node.onpointerdown = selectCaption
+      node.onkeydown = (e) => {
+        if (e.code === 'Enter' || e.code === 'Space') selectCaption(e)
       }
     }
     $('audio').onpointerdown = (e) => {

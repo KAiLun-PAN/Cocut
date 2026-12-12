@@ -34,6 +34,9 @@ export function composer({ read, bin, api, toast, reveal }) {
     project,
     version,
     pendingPin,
+    handoff,
+    capabilities,
+    opening = 0,
     canPin = false,
     index = [],
     active = null,
@@ -44,8 +47,14 @@ export function composer({ read, bin, api, toast, reveal }) {
     sending = false,
     last = ''
   const host = embedded((event) => {
+    if (event?.type === 'handoff') {
+      handoff = event
+      receiveDraft()
+    }
     if (event?.type === 'capabilities') {
       canPin = event.pin
+      capabilities = { context: event.context, draft: canPin, fullscreen: event.fullscreen }
+      reportConnection()
       paint()
     }
     if (event?.type === 'error') {
@@ -104,6 +113,60 @@ export function composer({ read, bin, api, toast, reveal }) {
     last = key
     host({ type: 'context', content })
   }
+  // A desktop launch is an explicit request to *draft*, never to send.
+  // Defer it until this project's references have finished indexing.
+  async function receiveDraft() {
+    if (!host || !handoff || !project || read().state.status === 'working') return
+    const { project: id, token } = handoff
+    handoff = null
+    const before = JSON.stringify(selected())
+    try {
+      if (id !== project || pendingPin || read().dirty) throw Error('请先处理当前修改，再打开草稿')
+      const data = await api('desktop-take', { token }, id)
+      if (
+        id !== project ||
+        data.version + '/' + data.revision !== version ||
+        read().dirty ||
+        before !== JSON.stringify(selected()) ||
+        pendingPin
+      )
+        throw Error('项目或选区已有变化，请回原剪辑台重新打开')
+      if (!data.refs.length && !data.note) return
+      const keys = data.refs.map(referenceKey)
+      if (!keys.every((k) => index.some((row) => row.key === k))) throw Error('请重新选择引用')
+      active = null
+      pinned = keys
+      paint()
+      if (canPin) {
+        const content = rows().map(attachment)
+        pendingPin = JSON.stringify(content)
+        paint()
+        host({ type: 'pin', content, note: data.note })
+      } else {
+        sync()
+        if (data.note) toast('当前 Codex 不支持填入草稿，文字仍保留在原剪辑台')
+      }
+    } catch (error) {
+      toast(error.message)
+    }
+  }
+  function reportConnection() {
+    if (!host || !project || !capabilities || !read().state.desktop) return
+    const flags = capabilities
+    capabilities = null
+    api('desktop-ready', flags, project).catch(() => {})
+  }
+  function connected(flags) {
+    if (host || !opening || Date.now() - opening > 120000) return
+    opening = 0
+    toast(
+      flags.context
+        ? '已连接，点选片段可带入对话'
+        : flags.draft
+          ? '已连接，可在可剪中加入草稿'
+          : '已打开剪辑台，可在对话中读取选区'
+    )
+  }
   function refresh() {
     const data = read()
     const stamp = data.state.version + '/' + data.state.revision
@@ -133,6 +196,8 @@ export function composer({ read, bin, api, toast, reveal }) {
     pinned = pinned.filter(valid)
     if (!valid(active)) active = null
     paint()
+    reportConnection()
+    receiveDraft()
     if (!results.hidden) search()
   }
   function select(ref, event) {
@@ -158,8 +223,17 @@ export function composer({ read, bin, api, toast, reveal }) {
     sync(ref)
   }
   function canSend() {
+    const { state } = read()
     send.disabled =
-      sending || !project || read().state.status === 'working' || !(input.value.trim() || rows().length)
+      sending ||
+      !project ||
+      state.status === 'working' ||
+      !(state.desktop || input.value.trim() || rows().length)
+    send.querySelector('span').textContent = state.desktop ? 'Codex 全屏' : 'Codex 新草稿'
+    send.title = state.desktop
+      ? '在 Codex 全屏打开可剪，选区和文字仅加入草稿'
+      : '打开新的 Codex 草稿，由你确认发送'
+    send.setAttribute('aria-label', send.title)
   }
   function poster(parent, x) {
     if (x.ref.cue != null) {
@@ -353,17 +427,29 @@ export function composer({ read, bin, api, toast, reveal }) {
     sending = true
     canSend()
     try {
+      const { state, dirty } = read()
+      const desktop = state.desktop
+      if (desktop && dirty) throw Error('请先应用时间线的修改，再在 Codex 中打开')
       const result = await api(
-        'codex-draft',
-        { refs, version: read().state.version, revision: read().state.revision },
+        desktop ? 'desktop-open' : 'codex-draft',
+        { refs, version: state.version, revision: state.revision, ...(desktop ? { note } : {}) },
         current
       )
       if (
         project !== current ||
+        (desktop && read().dirty) ||
         note !== input.value.trim() ||
         JSON.stringify(refs) !== JSON.stringify(selected())
       )
         throw Error('选区或草稿已变更，请重新确认')
+      if (desktop) {
+        if (!result.url?.startsWith('codex://plugins/cocut@cocut-local/app/swarm_studio?path='))
+          throw Error('打开链接无效')
+        toast('未跳转时，可从 Codex 插件打开「可剪」。草稿仍保留在这里。')
+        opening = Date.now()
+        location.href = result.url
+        return
+      }
       const query = new URLSearchParams({
         path: result.directory,
         prompt: [note, result.prompt].filter(Boolean).join('\n\n'),
@@ -378,5 +464,5 @@ export function composer({ read, bin, api, toast, reveal }) {
     }
   }
   if (!host) show(true)
-  return { select, refresh, references: selected }
+  return { select, refresh, connected, references: selected }
 }

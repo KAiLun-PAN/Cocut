@@ -68,10 +68,13 @@
       let counter = 0,
         hostOrigin,
         hostCaps,
+        fullscreen = false,
         frame,
         port,
         timer,
         studio,
+        requested,
+        opened,
         ready = false,
         current = [],
         queue = Promise.resolve()
@@ -94,8 +97,27 @@
           Math.ceil(Math.min(gap, h * 0.5)) + 'px'
         )
       }
+      function deliverOpen() {
+        if (!requested || !ready || !port || opened === requested.token) return
+        opened = requested.token
+        if (new URL(frame.src).searchParams.get('project') !== requested.project) {
+          fail('剪辑台打开的是另一个项目。请先保存修改，关闭可剪后重新打开。')
+          return
+        }
+        port.postMessage({ type: 'handoff', ...requested })
+      }
       function fitHost(context) {
-        if (!context || !Object.hasOwn(context, 'openai/occludingRects')) return
+        if (!context) return
+        if (context.displayMode) fullscreen = context.displayMode === 'fullscreen'
+        if (Object.hasOwn(context, 'openai/deepLink')) {
+          const path = context['openai/deepLink']?.url
+          const match =
+            typeof path === 'string' &&
+            path.match(/^\/open\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\/([a-f0-9]{36})$/)
+          requested = match ? { project: match[1], token: match[2] } : undefined
+          deliverOpen()
+        }
+        if (!Object.hasOwn(context, 'openai/occludingRects')) return
         const rects = context['openai/occludingRects']
         occlusion = Array.isArray(rects) ? rects : []
         fitEditor()
@@ -150,14 +172,24 @@
       async function action(data) {
         if (data.type === 'ready') {
           ready = true
-          port.postMessage({ type: 'capabilities', pin: !!hostCaps?.experimental?.['openai/message'] })
+          port.postMessage({
+            type: 'capabilities',
+            pin: !!hostCaps?.experimental?.['openai/message'],
+            context: !!(
+              hostCaps?.updateModelContext?.text || hostCaps?.experimental?.['openai/modelContext']
+            ),
+            fullscreen,
+          })
+          deliverOpen()
           clearTimeout(timer)
           waiting.hidden = true
           frame.hidden = false
           return
         }
-        const { type, content } = data
+        const { type, content, note = '' } = data
         if (
+          typeof note !== 'string' ||
+          note.length > 2000 ||
           !Array.isArray(content) ||
           content.length > 8 ||
           content.some((x) => x?.type !== 'text' || !refKey(x))
@@ -165,7 +197,7 @@
           return
         if (type === 'context') {
           await update(content)
-        } else if (type === 'pin' && content.length) {
+        } else if (type === 'pin' && (content.length || note.trim())) {
           if (!hostCaps?.experimental?.['openai/message']) {
             fail('当前宿主支持跟随选区时，可在对话中直接提问。未发送任何内容。')
             return
@@ -174,7 +206,7 @@
           try {
             const result = await call('ui/message', {
               role: 'user',
-              content,
+              content: note.trim() ? [...content, { type: 'text', text: note }] : content,
               _meta: { 'openai/message': { target: 'active', send: false } },
             })
             if (result?.isError) throw Error('Draft not accepted')
@@ -193,6 +225,10 @@
           !/^\/[a-f0-9]{36}\/embed-[a-f0-9]{36}\.html$/.test(source.pathname)
         )
           throw Error('Invalid editor')
+        if (requested) {
+          source.searchParams.set('project', requested.project)
+          link.searchParams.set('project', requested.project)
+        }
         if (frame?.src === source.href) return
         studio = link.href
         ready = false

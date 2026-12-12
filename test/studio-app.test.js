@@ -17,7 +17,7 @@ async function harness({ messaging = true, decline = false, hostContext } = {}) 
     events = [],
     editor = { postMessage: (m) => events.push(structuredClone(m)) }
   const origin = 'https://chat.example'
-  let receive, resize
+  let receive, resize, editorSrc
   const style = {}
   function incoming(data, source = parent) {
     receive({ data: { jsonrpc: '2.0', ...data }, origin, source })
@@ -63,6 +63,7 @@ async function harness({ messaging = true, decline = false, hostContext } = {}) 
       createElement: () => ({ contentWindow: { postMessage() {} }, remove() {} }),
       body: {
         append(frame) {
+          editorSrc = frame.src
           frame.onload()
         },
       },
@@ -91,13 +92,13 @@ async function harness({ messaging = true, decline = false, hostContext } = {}) 
   incoming(launch, {})
   assert.equal(editor.onmessage, undefined)
   incoming(launch)
-  const act = async (type, items = content) => {
-    editor.onmessage({ data: { type, content: items } })
+  const act = async (type, items = content, note) => {
+    editor.onmessage({ data: { type, content: items, note } })
     await setImmediate()
   }
   await act('ready')
   assert.equal(events[0].pin, messaging)
-  return { requests, events, act, incoming, style, resize, window }
+  return { requests, events, act, incoming, style, resize, window, editorSrc }
 }
 
 test('embedded selection is removable and pinning requests only the unsent active draft', async () => {
@@ -169,4 +170,37 @@ test('fullscreen host keeps the timeline clear as its native composer moves or c
   assert.equal(gap(), '0px')
   assert.deepEqual(events.at(-1), { type: 'removed', keys: ['clip/intro'] })
   assert.equal((await harness()).style['--composer-gap'], undefined)
+})
+
+test('a deep link passes only a single use handle to the matching frame and never sends a message', async () => {
+  const project = '01234567-89ab-4def-b012-3456789abcde',
+    token = 'd'.repeat(36)
+  const hostContext = {
+    displayMode: 'fullscreen',
+    'openai/deepLink': { url: '/open/' + project + '/' + token },
+  }
+  const { events, editorSrc, incoming, act, requests } = await harness({ hostContext })
+  assert.deepEqual(events[0], { type: 'capabilities', pin: true, context: true, fullscreen: true })
+  const src = new URL(editorSrc)
+  assert.equal(src.searchParams.get('project'), project)
+  assert.ok(!src.href.includes(token))
+  assert.deepEqual(events.at(-1), { type: 'handoff', project, token })
+  const update = (url) =>
+    incoming({ method: 'ui/notifications/host-context-changed', params: { 'openai/deepLink': { url } } })
+  update(hostContext['openai/deepLink'].url)
+  update('https://example.org/?payload=' + token)
+  assert.equal(events.length, 2)
+  const second = 'e'.repeat(36)
+  update('/open/' + project + '/' + second)
+  assert.deepEqual(events[2], { type: 'handoff', project, token: second })
+  update('/open/' + project.replace('0123', 'aaaa') + '/' + '9'.repeat(36))
+  assert.equal(events.at(-1).type, 'error')
+  const sent = () => requests.filter((x) => x.method === 'ui/message')
+  assert.equal(sent().length, 0)
+  await act('pin', content, '把结尾剪短')
+  assert.deepEqual(sent()[0].params.content, [...content, { type: 'text', text: '把结尾剪短' }])
+  await act('pin', [], '只写文字')
+  await act('pin', [], 'a'.repeat(2001))
+  assert.equal(sent().length, 2)
+  assert.ok(sent().every((x) => x.params._meta['openai/message'].send === false))
 })
