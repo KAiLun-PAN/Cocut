@@ -28,6 +28,12 @@ Run `cocut --help` for options. Automatic transcription uses uv and faster-whisp
 
 The same MCP session can receive independent role patches concurrently. One coordinator validates locks, revision numbers, caption edges, and a source-to-output frame map. A verified export adds a new version. Use the [MCP guide](docs/mcp.md) or run `npm test` for an executable example. Multiple pointers visualize operations at a readable cadence. They do not count model calls or expose private reasoning.
 
-Cocut currently works on one source per project. Legacy Final Cut XML exports basic audio and video cuts. The project has its own timeline. Inspect continuity and speech manually before delivery.
+## Bin and timeline
+
+Use **可剪 Cocut → 新建剪辑** to choose the primary video. Drop other local video, image or audio files in the bin. Select a card to preview it, then drag it to V2 or V3 for pictures, A2 or A3 for audio. Trim handles, reorder linked picture and sound, split a clip, and edit captions. Press **应用修改** to save a verified version before closing. The menu contains saved versions. Browser imports are project copies, up to 4 GB per file.
+
+An agent can report work in progress in the bin and link a generated clip to its local code. Rebuilding the linked media refreshes the draft. A browser can reconcile a new agent proposal with unsaved edits. See the [studio walkthrough](docs/studio.md) and [six concurrent proposals](test/mcp.test.js).
+
+There is one primary recording, with up to 64 extra placements across four non-overlapping lanes. Legacy XML exports timing, media references and tracks. Use MP4 for the final mix, framing and text. Inspect continuity and speech manually before delivery.
 
 [中文文档](README.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE) · [Credits](NOTICE.md)

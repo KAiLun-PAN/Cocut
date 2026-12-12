@@ -27,32 +27,35 @@ export function sequence(edit, analysis) {
   }
   const grid = [...boundaries].sort((a, b) => a - b)
   for (const at of grid.slice(1, -1)) splits.push({ at, id: record({ op: 'split', at }) })
-  const spans = new Map(edit.spans.map((s, i) => [s.from, { ...s, index: i }]))
+  const clips = edit.spans.map((s, index) => ({ ...s, index }))
   for (let i = 0; i < grid.length - 1; i++) {
     const from = grid[i],
       to = grid[i + 1],
-      span = spans.get(from)
+      span = clips.find((s) => s.from <= from && s.to >= to)
     if (!span) {
       const reasons = edit.proposals
         .filter((p) => !p.blocked && p.from < to && p.to > from)
         .map((p) => p.id)
       parts.push({ from, to, remove: true, reasons, id: record({ op: 'lift', from, to, reasons }) })
-    } else parts.push({ from, to, at: span.at, index: span.index })
-  }
-  for (const part of parts)
-    if (!part.remove) {
-      const { from, to, at } = part
-      part.id = record({ op: 'ripple', from, to, at })
-      if (meta.audio)
-        part.fade = record({
-          op: 'fade',
-          from: at,
-          to: at + to - from,
-          inSamples: 288,
-          outSamples: 384,
-          rate: 48000,
-        })
     }
+  }
+  for (const s of clips) {
+    const { from, to, at, index, gain } = s
+    const part = { from, to, at, index }
+    part.id = record({ op: 'ripple', from, to, at, ...(gain != null ? { gain } : {}) })
+    if (meta.audio)
+      part.fade = record({
+        op: 'fade',
+        from: at,
+        to: at + to - from,
+        inSamples: 288,
+        outSamples: 384,
+        rate: 48000,
+      })
+    parts.push(part)
+  }
+  parts.sort((a, b) => a.from - b.from)
+  const layers = (edit.layers || []).map((layer) => ({ ...layer, seq: record({ op: 'place', layer }) }))
   const captions = edit.captions.map((cue) => ({ ...cue, seq: record({ op: 'caption', cue }) }))
   return {
     schema: 1,
@@ -63,6 +66,7 @@ export function sequence(edit, analysis) {
     parts,
     splits,
     captions,
+    layers,
     actions,
   }
 }
@@ -78,20 +82,37 @@ export function assemble(sequence) {
   const ripple = actions.filter((a) => a.op === 'ripple')
   const spans = []
   let at = 0
+  const endpoints = new Set(grid),
+    kept = new Set()
   for (let i = 1; i < grid.length; i++) {
     const from = grid[i - 1],
       to = grid[i]
     if (!Number.isInteger(to) || to <= from) throw Error('Invalid blade position')
-    if (removed.get(from) === to) {
-      removed.delete(from)
-      continue
+    if (removed.get(from) === to) removed.delete(from)
+    else kept.add(from)
+  }
+  for (const s of ripple) {
+    const { from, to, gain } = s
+    if (from >= to || !endpoints.has(from) || !endpoints.has(to) || s.at !== at)
+      throw Error('Ripple mismatch')
+    for (let i = grid.indexOf(from); grid[i] < to; i++) {
+      const key = grid[i]
+      if (!kept.has(key)) throw Error('Ripple crosses a deleted interval')
     }
-    const s = ripple[spans.length]
-    if (!s || s.from !== from || s.to !== to || s.at !== at) throw Error('Ripple mismatch')
-    spans.push({ from, to, at })
+    spans.push({ from, to, at, ...(gain != null ? { gain } : {}) })
     at += to - from
   }
-  if (removed.size || spans.length !== ripple.length || at !== sequence.output)
+  if (
+    removed.size ||
+    at !== sequence.output ||
+    [...kept].some((f) => !spans.some((s) => s.from <= f && f < s.to))
+  )
     throw Error('Inconsistent edit length')
-  return { spans, frames: at, captions: actions.filter((a) => a.op === 'caption').map((a) => a.cue) }
+  const layers = actions.filter((a) => a.op === 'place').map((a) => a.layer)
+  return {
+    spans,
+    frames: at,
+    captions: actions.filter((a) => a.op === 'caption').map((a) => a.cue),
+    ...(layers.length ? { layers } : {}),
+  }
 }

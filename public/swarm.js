@@ -2,8 +2,21 @@ import { sequence, assemble } from './sequence.js'
 import { stage } from './stage.js'
 const $ = (s) => document.getElementById(s)
 let motion
-export function swarm({ video, click, onEnd, steps, show, edit, analysis, img, notify }) {
+export function swarm({ video, bin, click, onEnd, steps, show, edit, analysis, img, notify }) {
   const tape = sequence(edit, analysis)
+  const sources = new Map()
+  for (const layer of tape.layers) {
+    const item = bin.getItem(layer.asset, layer.revision)
+    if (!item || sources.has(layer.asset + '-' + layer.revision)) continue
+    const image = new Image()
+    image.src = bin.poster(item)
+    sources.set(layer.asset + '-' + layer.revision, {
+      image,
+      name: item.name,
+      wave: item.wave,
+      duration: item.duration,
+    })
+  }
   assemble(tape)
   const canvas = document.createElement('canvas')
   canvas.className = 'swarm'
@@ -37,6 +50,24 @@ export function swarm({ video, click, onEnd, steps, show, edit, analysis, img, n
         .filter((el) => el.y + el.height < rects.ruler.y && el.y >= 40 && el.width > 0)
       rects[k] = children.length ? children : [rects.samples]
     }
+    const area = $('bank').parentElement.getBoundingClientRect()
+    rects.assets = {}
+    for (const tile of $('bank').querySelectorAll('.assetTile')) {
+      const key = tile.parentElement.dataset.asset,
+        row = getRect(tile)
+      rects.assets[key] = {
+        rect: row.top >= area.top && row.bottom <= area.bottom ? row : getRect($('addMedia')),
+        image: tile.querySelector('img'),
+        name: tile.parentElement.querySelector('.mediaName').textContent,
+      }
+    }
+    for (const layer of tape.layers) {
+      const key = layer.asset + '-' + layer.revision
+      if (sources.has(key))
+        rects.assets[key] = { rect: rects.assets[layer.asset]?.rect || rects.samples, ...sources.get(key) }
+    }
+    if (rects.assets.main) rects.bank = [rects.assets.main.rect]
+    for (const key of ['v2', 'v3', 'a2', 'a3']) rects[key] = getRect($(key))
     if (paused && draw) paint()
   }
   function hide() {
@@ -45,7 +76,7 @@ export function swarm({ video, click, onEnd, steps, show, edit, analysis, img, n
     canvas.remove()
     meter.hidden = true
     bar.oninput = toggle.onclick = null
-    document.body.classList.remove('showtime')
+    document.body.classList.remove('showtime', 'placing', 'place-v2', 'place-v3', 'place-a2', 'place-a3')
     removeEventListener('resize', resize)
     removeEventListener('scroll', resize, true)
   }
@@ -93,7 +124,7 @@ export function swarm({ video, click, onEnd, steps, show, edit, analysis, img, n
     pause()
     progress = Number(bar.value) / scale
     offset = progress * duration
-    video.currentTime = Math.max(0, Math.min(edit.duration - 0.035, (progress * duration) / scale))
+    video.currentTime = Math.max(0, Math.min(edit.duration - 0.035, progress * edit.duration))
     index = steps.findIndex((s) => s.at > progress)
     if (index < 0) index = steps.length
     paint()
@@ -105,7 +136,9 @@ export function swarm({ video, click, onEnd, steps, show, edit, analysis, img, n
       return image
     })
     motion ??= await fetch('motion.json').then((r) => r.json())
-    await Promise.allSettled(images.map((i) => i.decode()))
+    await Promise.allSettled(
+      [...images, ...[...sources.values()].map((s) => s.image)].map((i) => i.decode())
+    )
     if (disposed) return
     draw = stage({
       ctx: c,
@@ -120,6 +153,8 @@ export function swarm({ video, click, onEnd, steps, show, edit, analysis, img, n
     })
     document.body.append(canvas)
     document.body.classList.add('showtime')
+    if (tape.layers.length)
+      document.body.classList.add('placing', ...tape.layers.map((l) => 'place-' + l.track))
     bar.value = 0
     meter.hidden = false
     toggle.textContent = '暂停'

@@ -1,3 +1,4 @@
+import { waveBars } from './multitrack.js'
 // The same action tape drives a Canvas inspector and the command-line demo.
 // Pointer paths borrow Screen Swarm's stroke rhythm. All destinations, carries,
 // blade passes, removed strips and snapped positions come from the current edit.
@@ -125,7 +126,7 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
     used.push(best)
     return best
   }
-  function stroke(id, task, start, end, a, b, key = 0) {
+  function stroke(id, task, start, end, a, b, key = 0, slot) {
     const worker = workers[id % workers.length]
     const { size, tone, keyframes } = worker
     if (now < start - 0.035 || now > end + 0.024) return
@@ -156,8 +157,9 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
       dx,
       dy,
     }
-    const previous = active.get(worker.id)
-    if (!previous || previous.alpha < p.alpha || !previous.pressed) active.set(worker.id, p)
+    const index = slot ?? worker.id
+    const previous = active.get(index)
+    if (!previous || previous.alpha < p.alpha || !previous.pressed) active.set(index, p)
     snap(task + key + ':' + id, end, 600 + (worker.id % 8) * 103)
     return p
   }
@@ -567,12 +569,74 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
         if (p1?.pressed) line(p1.x, s.y, p1.x, s.y + s.height, p1.tone, 1.65)
       }
     }
+    // A placement travels from the exact asset card to its output lane.
+    // All targets come from the same ledger passed into FFmpeg.
+    for (const [i, clip] of (tape.layers || []).entries()) {
+      const lane = rects[clip.track],
+        item = rects.assets?.[clip.asset + '-' + clip.revision] || rects.assets?.[clip.asset]
+      if (!lane?.width || !item) continue
+      const start = 0.592 + rank(i, tape.layers.length) * 0.195,
+        end = start + Math.min(0.106, 0.95 / tape.layers.length)
+      const x = dest(clip.at),
+        w = Math.max(2, dest(clip.at + clip.frames) - x - 1),
+        y = lane.y,
+        h = lane.height
+      const hand = stroke(
+        i + 25,
+        { v2: '叠加', v3: '画中画', a2: '配乐', a3: '音效' }[clip.track],
+        start,
+        end,
+        middle(item.rect),
+        [x + w * 0.42, y + h * 0.5],
+        clip.seq,
+        'placed-' + clip.seq
+      )
+      const tile = (x, y, w, h, tone) => {
+        box(x, y, w, h, clip.track[0] === 'v' ? '#2e4562' : '#22444c', 4, tone)
+        if (clip.track.startsWith('a') && item.wave?.length && w > 5) {
+          const data = waveBars(item.wave, Math.round(item.duration * fps), clip, Math.ceil(w / 3))
+          c.fillStyle = '#89b9dc'
+          data.forEach((v, i) => {
+            const h1 = Math.max(1, (h - 2) * v)
+            c.fillRect(x + 3 * i + 1, y + (h - h1) / 2, 1.8, h1)
+          })
+          if (w > 72) {
+            box(x, y, Math.min(w, Math.min(120, item.name.length * 12 + 12)), h, '#152e47bb')
+            text(item.name, x + 5, y + h / 2, '#f6f7ff', 11, w - 10)
+          }
+        } else if (item.image?.naturalWidth && w > 5) {
+          const iw = Math.min(w * 0.55, h * 1.77)
+          c.drawImage(item.image, x + 1, y + 1, Math.max(iw - 1, 1), Math.max(h - 2, 1))
+          text(item.name, x + iw + 5, y + h / 2, '#f6f7ff', 11, w - iw - 10)
+        }
+      }
+      if (hand?.pressed) {
+        if (hand.u < 0.32) outlined(item.rect, hand.tone)
+        const k = smooth(hand.u),
+          ww = lerp(item.rect.width, w, k),
+          hh = lerp(item.rect.height, h, k)
+        box(x, y, w, h, hand.tone + '17', 3, hand.tone)
+        tile(hand.x - ww * 0.42, hand.y - hh * 0.5, ww, hh, hand.tone)
+      } else if (t >= end) tile(x, y, w, h, '#7699c3')
+      snap('asset' + clip.seq, end, clip.track[0] === 'v' ? 857 : 674)
+    }
     if (t > 0.89) {
       const p = stroke(23, '验收', 0.899, 0.982, [L, r.y + 9], [L + W, r.y + 9], 999)
-      if (p) line(p.x, r.y + 8, p.x, a.y + a.height, '#ecf3fc', 1.4)
+      if (p)
+        line(
+          p.x,
+          r.y + 8,
+          p.x,
+          Math.max(a.y + a.height, ...(tape.layers || []).map((l) => rects[l.track]?.bottom || 0)),
+          '#ecf3fc',
+          1.4
+        )
     }
     const hands = [...active.values()].filter((p) => p.alpha > 0)
-    const short = width < 750 ? hands.filter((_, i) => i % 3 === 0) : hands
+    const short =
+      width < 750
+        ? hands.filter((h, i) => i % 3 === 0 || ['配乐', '叠加', '音效', '画中画'].includes(h.task))
+        : hands
     for (const h of short) used.push([h.x - 2, h.y - 2, h.x + 11, h.y + 15])
     for (const h of short) pointer(h)
     return { active: short.length, phase: phaseAt(t) }

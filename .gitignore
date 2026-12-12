@@ -33,3 +33,5 @@ outputs/
 *.flac
 !scripts/narration.flac
 !examples/first-light.mp4
+
+!examples/dawn.mp4

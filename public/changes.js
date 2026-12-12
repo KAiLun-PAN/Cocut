@@ -1,0 +1,81 @@
+// Caption time is derived from the primary clip list both in the local
+// preview and in the encoder. A repeated source span repeats its captions.
+export function captionsFor(analysis, spans, options = {}) {
+  const {
+    cues,
+    meta: { fps },
+  } = analysis
+  const round = (value) => Math.round(value * 1000) / 1000
+  const captions = []
+  for (const span of spans) {
+    const shift = (span.at - span.from) / fps
+    for (const cue of cues) {
+      const start = Math.max(span.from / fps, cue.start),
+        end = Math.min(span.to / fps, cue.end)
+      if (end - start < 0.04) continue
+      const corrected = options.scriptCorrections !== false ? analysis.guidance?.edits?.[cue.id] : undefined
+      const text = (options.edits?.[cue.id] ?? corrected ?? cue.text).trim()
+      if (text) captions.push({ id: cue.id, start: round(start + shift), end: round(end + shift), text })
+    }
+  }
+  return captions
+}
+
+// Three-way merge for a browser draft vs another tab or a new MCP revision.
+// Never guess about simultaneous edits to the same cue or the same clip.
+// Primary order is a single decision. The server revalidates the merged plan.
+const equal = (a, b) => {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b))
+    return false
+  const keys = Object.keys(a)
+  return (
+    keys.length === Object.keys(b).length && keys.every((k) => Object.hasOwn(b, k) && equal(a[k], b[k]))
+  )
+}
+const conflictNames = {
+  primary: '主轨顺序',
+  mode: '剪辑方式',
+  target: '成片时长',
+  pace: '节奏',
+  cuts: '手动剪点',
+  dedupe: '重录处理',
+  restore: '恢复片段',
+  protect: '保护区间',
+  burn: '压制字幕',
+  scriptCorrections: '提词稿校对',
+}
+export function combineDraft(base = {}, mine = {}, other = {}, prefer = 'mine') {
+  const conflicts = [],
+    differences = []
+  const resolve = (name, x, y, z) => {
+    if (equal(x, y)) return z
+    if (equal(x, z) || equal(y, z)) return y
+    conflicts.push(name)
+    differences.push({ name, mine: y, other: z })
+    return prefer === 'mine' ? y : z
+  }
+  const result = {}
+  const all = (...sets) => new Set(sets.flatMap((value) => Object.keys(value || {})))
+  for (const key of all(base, mine, other)) {
+    if (key === 'layers' || key === 'edits') continue
+    const value = resolve(conflictNames[key] || key, base[key], mine[key], other[key])
+    if (value !== undefined) result[key] = value
+  }
+  const edits = {}
+  for (const id of all(base.edits, mine.edits, other.edits)) {
+    const v = resolve('第 ' + id + ' 句字幕', base.edits?.[id], mine.edits?.[id], other.edits?.[id])
+    if (v !== undefined) edits[id] = v
+  }
+  if (Object.keys(edits).length) result.edits = edits
+  const rows = [base, mine, other].map((o) => new Map((o.layers || []).map((c) => [c.id, c])))
+  const layers = []
+  for (const id of new Set(rows.flatMap((r) => [...r.keys()]))) {
+    const clips = rows.map((r) => r.get(id)),
+      first = clips.find(Boolean)
+    const value = resolve(first.track.toUpperCase() + ' 第 ' + first.at + ' 帧', ...clips)
+    if (value) layers.push(value)
+  }
+  if (layers.length) result.layers = layers
+  return { options: structuredClone(result), conflicts, differences }
+}

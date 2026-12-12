@@ -10,7 +10,7 @@ import { modelTeam } from '../lib/team.js'
 import { studio } from '../lib/studio.js'
 
 const help = `可剪 Cocut · local video editor
-  cocut studio [input.mp4] [--srt subtitles.srt] [--port 0] [--asr]
+  cocut studio [input.mp4] [--resume project-uuid] [--srt subtitles.srt] [--port 0] [--asr]
   cocut demo [--out directory] [--agents team|solo --brief "..."]
   cocut cut input.mp4 [--srt file.srt | --asr] [--dedupe] [--burn] [--script script.txt]
                      [--pace gentle|balanced|tight] [--threshold -38]
@@ -19,6 +19,9 @@ const help = `可剪 Cocut · local video editor
                      [--agents team|solo] [--brief "..."]
   cocut mcp --root media-directory [--asr]
   cocut install codex|claude --root media-directory [--asr] [--dry-run]
+  cocut asset begin|progress|finish|fail|add|list|timeline|place [--name ... --asset id --code file --file file --progress 50 --out .cocut]
+  cocut selected [--out .cocut]
+  cocut hook [--out .cocut]
   cocut doctor
 Model mode uses a local chat completions server only. See README for environment variables.
 --asr uses uv and faster-whisper, with an optional first-run model download.
@@ -33,6 +36,16 @@ async function main() {
     allowPositionals: true,
     options: {
       root: string,
+      resume: string,
+      asset: string,
+      name: string,
+      file: string,
+      code: string,
+      progress: string,
+      generation: string,
+      project: string,
+      message: string,
+      'no-watch': bool,
       out: string,
       srt: string,
       script: string,
@@ -57,6 +70,12 @@ async function main() {
     return
   }
   if (rest.length) throw Error('Too many arguments')
+  if (['asset', 'selected', 'hook'].includes(command)) {
+    const { producer } = await import('../lib/producer.js')
+    const response = await producer(command, file, v)
+    if (response !== undefined) console.log(JSON.stringify(response, null, 2))
+    return
+  }
   if (command === 'doctor') {
     const { ff, probe } = await import('../lib/media.js')
     for (const bin of [ff, probe]) {
@@ -114,6 +133,7 @@ async function main() {
     (command === 'demo' && file)
   )
     throw Error(help)
+  if (v.resume && command !== 'studio') throw Error('--resume requires studio')
   if (v.srt && v.asr && file) throw Error('Choose SRT or ASR')
   if (v.agents && !['team', 'solo'].includes(v.agents)) throw Error('Use --agents team or solo')
   if (v.brief && !v.agents) throw Error('--brief requires --agents team or solo')
@@ -147,7 +167,20 @@ async function main() {
   const root = resolve(v.out || '.cocut')
   await mkdir(root, { recursive: true })
   if (command === 'studio') {
-    const app = await studio({ root, port: Number(v.port || 0), allowAsr: !!v.asr, initial: source })
+    source.extras = source.demo && !v.agents && !v.plan && (!options.mode || options.mode === 'speech')
+    const app = await studio({
+      root,
+      resume: v.resume,
+      mediaRoot: v.root || process.cwd(),
+      producer: true,
+      port: Number(v.port || 0),
+      allowAsr: !!v.asr,
+      initial: v.resume && !file ? undefined : source,
+    })
+    console.log('Project  ' + app.active.id)
+    app.active.done.then(() => {
+      if (app.active.error) console.error(app.active.error)
+    })
     console.log('可剪 Cocut Studio  ' + app.url + '\nOutput  ' + root + '\nCtrl+C to stop')
     process.once('SIGINT', app.close)
     process.once('SIGTERM', app.close)

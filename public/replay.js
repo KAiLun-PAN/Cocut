@@ -4,6 +4,8 @@ export const roles = {
   sound: ['音频', '#56e0ba', 'audio'],
   story: ['叙事', '#ff8aae', 'marks'],
   captions: ['字幕', '#c4a2ff', 'subs'],
+  picture: ['配图', '#ffad75', 'shots'],
+  music: ['配乐', '#79dbf2', 'audio'],
   master: ['主剪', '#8ccffc', 'shots'],
 }
 const $ = (s) => document.getElementById(s)
@@ -14,7 +16,7 @@ export function schedule(events) {
   const phases = [
     [100, 3900, (e) => ['sample', 'quiet', 'cue', 'retake'].includes(e.action)],
     [4100, 2500, (e) => e.seq > prev && ['cut', 'skip', 'proposal', 'model'].includes(e.action)],
-    [6700, 3100, (e) => e.seq > prev && ['splice', 'place'].includes(e.action)],
+    [6700, 3100, (e) => e.seq > prev && ['splice', 'place', 'asset'].includes(e.action)],
     [10000, 1300, (e) => e.seq > prev && ['render', 'verified'].includes(e.action)],
   ]
   phases.forEach(([base, span, test], phase) => {
@@ -131,7 +133,7 @@ export function point(e, duration) {
     el.style.top = y - 4 + 'px'
     $('pointers').append(el)
     setTimeout(() => el.remove(), 530)
-    beep([935, 650, 1175, 1397, 784][Object.keys(roles).indexOf(role)])
+    beep([935, 650, 1175, 1397, 996, 820, 784][Object.keys(roles).indexOf(role)])
   }, 205)
   p.hide = setTimeout(() => (p.el.style.opacity = 0), 1250)
 }

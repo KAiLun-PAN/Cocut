@@ -1,3 +1,8 @@
+import { captionsFor, combineDraft } from './changes.js'
+import { installContext } from './context.js'
+import { assetBin } from './library.js'
+import { timeline } from './timeline.js'
+import { monitor } from './monitor.js'
 import { swarm } from './swarm.js'
 import { roles, schedule, clear, point, unlock, beep } from './replay.js'
 const $ = (s) => document.getElementById(s),
@@ -9,6 +14,8 @@ let state = {},
   events = [],
   timer,
   dirty = false,
+  incoming = false,
+  submitted,
   replaying = false,
   progress = 0,
   refreshId = 0,
@@ -28,8 +35,10 @@ const clock = (t) => {
   return String(Math.floor(t / 60)).padStart(2, '0') + ':' + (t % 60).toFixed(2).padStart(5, '0')
 }
 const compact = (t) => clock(t).split('.')[0]
-const current = () => (view === 'source' ? state.analysis?.meta.duration : state.edit?.duration)
-const variant = () => (view === 'source' ? state.analysis?.cues : state.edit?.captions)
+const output = () =>
+  !showPublished && (dirty || state.pending?.length) && draft ? draft : state.edit || draft
+const current = () => (view === 'source' ? state.analysis?.meta.duration : output()?.duration)
+const variant = () => (view === 'source' ? state.analysis?.cues : output()?.captions)
 const img = (i) => q('thumb-' + String(i + 1).padStart(3, '0') + '.jpg')
 function toast(message) {
   clearTimeout(toastTimer)
@@ -39,14 +48,53 @@ function toast(message) {
 }
 async function api(route, payload, id) {
   if (payload && ['preview', 'render', 'restore'].includes(route))
-    payload = { ...payload, revision: state.revision || 0 }
-  const init = payload ? { method: 'POST', headers: { 'X-Cocut': '1' }, body: JSON.stringify(payload) } : {}
+    payload = { ...payload, revision: payload.revision ?? state.revision ?? 0 }
+  const init =
+    payload || route === 'selection'
+      ? { method: 'POST', headers: { 'X-Cocut': '1' }, body: JSON.stringify(payload) }
+      : {}
   const r = await fetch(q(route, id), init),
     data = await r.json()
-  if (!r.ok) throw Error(data.error || '操作失败')
+  if (!r.ok) throw Object.assign(Error(data.error || '操作失败'), { status: r.status })
   return data
 }
+function menu(open) {
+  $('projectMenu').hidden = !open
+  $('brand').setAttribute('aria-expanded', open)
+}
+$('brand').onclick = () => menu($('projectMenu').hidden)
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('#brand,#projectMenu select')) menu(false)
+})
+$('project').onclick = $('showInfo').onclick = () => $('info').showModal()
+$('openPrefs').onclick = $('adjust').onclick = () => $('settings').showModal()
+$('captionsBtn').onclick = () => tab('script')
+function panel(active) {
+  document.body.classList.toggle('properties', active)
+  $('panelToggle').setAttribute('aria-pressed', active)
+}
+$('hidePanel').onclick = () => panel(false)
+$('panelToggle').onclick = () => {
+  if (document.body.classList.contains('properties')) panel(false)
+  else tab(state.selection ? 'inspector' : 'activity')
+}
+$('libraryToggle').onclick = () => {
+  const hidden = document.body.classList.toggle('noBin')
+  $('libraryToggle').setAttribute('aria-pressed', !hidden)
+}
+$('lanes').onclick = () => {
+  const show = document.body.classList.toggle('allTracks')
+  $('lanes').setAttribute('aria-pressed', show)
+  draw()
+}
+document.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape') {
+    menu(false)
+    if (!bin.isOpen()) panel(false)
+  }
+})
 function tab(id) {
+  panel(true)
   for (const button of document.querySelectorAll('[data-tab]')) {
     const on = button.dataset.tab === id
     button.classList.toggle('on', on)
@@ -93,6 +141,8 @@ function summary() {
     sound: a.meta.audio ? a.audio.quiet.length + ' 处静音' : '无音轨',
     story: a.retakes.length + ' 处重录候选',
     captions: (e?.captions.length ?? a.cues.length) + ' 句字幕',
+    picture: (e?.layers || []).filter((l) => l.track[0] === 'v').length + ' 处叠加',
+    music: (e?.layers || []).filter((l) => l.track[0] === 'a').length + ' 段配音轨',
     master: e ? e.spans.length + ' 段 · 已校验' : '等待确认',
   }
   for (const m of $('crew').children) {
@@ -108,25 +158,60 @@ function summary() {
       ' 秒'
     : '待合并'
 }
+const bin = assetBin({
+  get: () => state,
+  api,
+  q,
+  seek,
+  clock,
+  toast,
+  stop,
+  onDrag: (button, item) => editor.dragMaterial(button, item),
+  onSelect: (item) => editor.chooseAsset(item),
+  onAdd: (item) => editor.add(item),
+  update: (item) => editor.updated(item),
+})
+const viewer = monitor(video, bin)
+const editor = timeline({
+  get: () => state,
+  options: () => opt,
+  draft: () => draft,
+  cursor: () => viewer.time(),
+  api,
+  isCut: () => view === 'cut',
+  mark: (newOpts, data, t, type) => {
+    opt = newOpts
+    draft = data
+    if (JSON.stringify(opt) === JSON.stringify(state.options) && state.edit && !state.pending?.length) {
+      dirty = false
+      document.body.classList.remove('draft')
+      $('swarm').disabled = $('replay').disabled = false
+      $('apply').disabled = true
+    } else markDirty()
+    prefs()
+    decisions()
+    captions()
+    display('cut', t, type === 'sync')
+    if (dirty) $('summary').textContent = '草稿 · ' + draft.duration.toFixed(2) + ' 秒'
+    else summary()
+  },
+  tab,
+  toast,
+  stop,
+  bin,
+  block,
+  clock,
+  seek,
+})
 function populate() {
   const a = state.analysis
-  $('bank').replaceChildren()
+  bin.draw()
   if (!a) return
   $('sourceInfo').textContent = clock(a.meta.duration) + '  /  ' + a.meta.width + '×' + a.meta.height
   $('spec').textContent = a.meta.height + 'p  ·  ' + Number(a.meta.fps.toFixed(2)) + ' fps'
   $('compare').textContent = state.edit
     ? a.meta.duration.toFixed(1) + 's → ' + state.edit.duration.toFixed(1) + 's'
     : ''
-  const n = Math.min(6, a.thumbs.length)
-  for (let i = 0; i < n; i++) {
-    const item = a.thumbs[Math.floor(((i + 0.35) * a.thumbs.length) / n)],
-      button = add($('bank'), 'button', 'thumb')
-    button.style.backgroundImage = 'url("' + img(item.index) + '")'
-    button.dataset.time = item.time
-    button.title = '原片 ' + clock(item.time)
-    add(button, 'span', '', compact(item.time))
-    button.onclick = () => seek('source', item.time)
-  }
 }
 function block(track, cls, start, length, total, text) {
   const item = add($(track), 'div', 'block ' + cls, text)
@@ -136,9 +221,11 @@ function block(track, cls, start, length, total, text) {
 }
 function draw() {
   const a = state.analysis,
-    e = view === 'source' ? draft : state.edit,
+    e = view === 'source' ? draft : output(),
     d = current()
   for (const id of ['ruler', 'marks', 'subs', 'shots']) $(id).replaceChildren()
+  document.body.classList.toggle('editView', view === 'cut' && !!e)
+  editor.rows(e)
   const canvas = $('audio').querySelector('canvas'),
     ctx = canvas.getContext('2d')
   canvas.width = Math.max(1, $('tracks').clientWidth * 2)
@@ -154,7 +241,12 @@ function draw() {
     el.style.height = Math.min(100, 20 + t.contrast * 0.65 + t.change) + '%'
     el.title = clock(t.time) + ' · 亮度 ' + t.light + ' · 对比度 ' + t.contrast
   }
-  const ticks = Math.max(3, Math.floor($('tracks').clientWidth / 85))
+  const secondsPerTick = d / Math.max(2, Math.floor($('tracks').clientWidth / 85))
+  const tick =
+    [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 2400, 3600, 7200].find(
+      (t) => t >= secondsPerTick
+    ) || 7200
+  const ticks = d / tick
   for (let i = 0; i < ticks; i++)
     add($('ruler'), 'span', '', d < ticks ? clock((d * i) / ticks) : compact((d * i) / ticks)).style.left =
       (i * 100) / ticks + '%'
@@ -180,45 +272,51 @@ function draw() {
       )
       add(shot, 'img', '').src = img(index)
     }
-    add(shot, 'span', '', String(i + 1).padStart(2, '0'))
+
     const W = canvas.width,
       H = canvas.height,
       x = (s.output / d) * W,
       w = (s.duration / d) * W
-    ctx.fillStyle = '#183d46'
+    ctx.fillStyle = '#203850'
     ctx.fillRect(x, 0, w - 3, H)
-    ctx.fillStyle = '#56baca'
+    ctx.fillStyle = '#75a5d1'
     for (let j = 0; j < w - 3; j += 5) {
       const idx = Math.floor(((s.start + (s.duration * j) / w) / a.meta.duration) * a.audio.wave.length)
-      const height = Math.max(2, ((a.audio.wave[idx] || 0) * H) / 105)
+      const height = Math.max(2, Math.min(H, ((a.audio.wave[idx] || 0) * (s.gain ?? 1) * H) / 105))
       ctx.fillRect(x + j, (H - height) / 2, 3, height)
     }
   }
+  editor.draw(e)
   sync()
 }
 function sync() {
-  const t = video.currentTime || 0,
+  const t = viewer.time(),
     d = current() || 0
   $('now').textContent = clock(t)
   $('total').textContent = ' / ' + clock(d)
   $('needle').style.left = Math.min(99.98, (t / (d || 1)) * 100) + '%'
   const cue = variant()?.find((c) => c.start <= t && t < c.end)
-  $('caption').textContent = (view === 'source' || !state.published?.burn) && cue ? cue.text : ''
-  const span = state.edit?.spans.findLast((s) => s.output <= t)
-  const at = view === 'source' || !span ? t : span.start + t - span.output
-  const active = [...$('bank').children].findLast((b) => +b.dataset.time <= at) || $('bank').firstChild
-  for (const b of $('bank').children) b.classList.toggle('active', b === active)
+  $('caption').textContent =
+    (view === 'source' || viewer.active() || !state.published?.burn) && cue ? cue.text : ''
 }
-function display(mode, time = 0) {
-  view = mode === 'cut' && state.edit ? 'cut' : 'source'
+function display(mode, time = 0, keepPreview = false) {
+  if (!keepPreview) bin.hide()
+  view = mode === 'cut' && output() ? 'cut' : 'source'
+  const virtual =
+    view === 'cut' &&
+    (!state.edit || dirty || state.pending?.length) &&
+    !replaying &&
+    !hideSwarm &&
+    !showPublished
+  viewer.start(virtual ? output() : null, state.analysis?.meta, sync)
   $('source').classList.toggle('on', view === 'source')
   $('cutView').classList.toggle('on', view === 'cut')
-  const src = q(view === 'source' ? 'source' : 'cut.mp4')
+  const src = q(view === 'source' || virtual ? 'source' : 'cut.mp4')
   if (video.getAttribute('src') !== src) {
     video.src = src
     video.load()
   }
-  video.currentTime = Math.max(0, Math.min(time, (current() || 0.1) - 0.01))
+  viewer.seek(Math.max(0, Math.min(time, (current() || 0.1) - 0.01)))
   draw()
 }
 function seek(mode, time) {
@@ -226,9 +324,10 @@ function seek(mode, time) {
   display(mode, time)
 }
 function swap(mode) {
+  bin.hide()
   if (mode === view) return
-  const t = video.currentTime,
-    s = state.edit?.spans.findLast((x) => (mode === 'source' ? x.output : x.start) <= t)
+  const t = viewer.time(),
+    s = output()?.spans.findLast((x) => (mode === 'source' ? x.output : x.start) <= t)
   seek(
     mode,
     s ? (mode === 'source' ? s.start + t - s.output : s.output + Math.min(t - s.start, s.duration)) : 0
@@ -237,6 +336,12 @@ function swap(mode) {
 $('source').onclick = () => swap('source')
 $('cutView').onclick = () => swap('cut')
 function toggle() {
+  if (bin.isOpen()) {
+    const media = $('assetBody').querySelector('video,audio')
+    if (media) media.paused ? media.play().catch(() => {}) : media.pause()
+    else bin.hide()
+    return
+  }
   if (hideSwarm && !$('scrub').hidden) {
     $('hold').click()
     return
@@ -265,12 +370,12 @@ $('volume').onclick = () => {
 $('fullscreen').onclick = () =>
   document.fullscreenElement ? document.exitFullscreen() : $('screen').requestFullscreen()
 function skip(forward) {
-  const list = (state.edit?.spans || []).map((s) => (view === 'source' ? s.start : s.output))
+  const list = (output()?.spans || []).map((s) => (view === 'source' ? s.start : s.output))
   seek(
     view,
     forward
-      ? (list.find((x) => x > video.currentTime + 0.05) ?? current())
-      : (list.findLast((x) => x < video.currentTime - 0.25) ?? 0)
+      ? (list.find((x) => x > viewer.time() + 0.05) ?? current())
+      : (list.findLast((x) => x < viewer.time() - 0.25) ?? 0)
   )
 }
 $('previous').onclick = () => skip(false)
@@ -283,7 +388,7 @@ document.onkeydown = (e) => {
     toggle()
   }
   if (['ArrowLeft', 'ArrowRight'].includes(e.code))
-    seek(view, video.currentTime + (e.code === 'ArrowLeft' ? -1 : 1) / (state.analysis?.meta.fps || 30))
+    seek(view, viewer.time() + (e.code === 'ArrowLeft' ? -1 : 1) / (state.analysis?.meta.fps || 30))
 }
 $('zoom').oninput = () => {
   $('tracks').style.width = Number($('zoom').value) * 100 + '%'
@@ -291,11 +396,11 @@ $('zoom').oninput = () => {
 }
 $('tracks').onpointerdown = (e) => {
   stop()
+  bin.hide()
   const box = $('tracks').getBoundingClientRect()
   $('tracks').setPointerCapture(e.pointerId)
   const scrub = (ev) => {
-    if (current())
-      video.currentTime = Math.max(0, Math.min(1, (ev.clientX - box.left) / box.width)) * current()
+    if (current()) viewer.seek(Math.max(0, Math.min(1, (ev.clientX - box.left) / box.width)) * current())
     sync()
   }
   scrub(e)
@@ -311,7 +416,11 @@ function prefs() {
   $('pacing').hidden = ['manual', 'montage'].includes(opt.mode)
   $('scriptFixLabel').hidden = !state.analysis?.guidance?.score
   $('scriptCorrections').checked = opt.scriptCorrections !== false
-  $('dedupe').disabled = $('pacing').hidden || !state.analysis?.retakes.length
+  $('mode').disabled =
+    $('pace').disabled =
+    $('target').disabled =
+      !!opt.primary || state.status === 'working'
+  $('dedupe').disabled = !!opt.primary || $('pacing').hidden || !state.analysis?.retakes.length
   $('burn').disabled = !state.analysis?.cues.length
 }
 function decisions() {
@@ -324,6 +433,17 @@ function decisions() {
       '',
       state.analysis.unresolved.length + ' 处口令没有足够信息，保留原声，建议核对字幕。'
     )
+  if (opt.primary) {
+    add(changes, 'p', '', '正在使用手动主轨。切回自动剪点后，再调整节奏或建议删除区间。')
+    add(changes, 'button', '', '恢复自动剪点').onclick = () => {
+      const next = { ...opt }
+      delete next.primary
+      revise(next)
+    }
+    $('custom').hidden = true
+    return
+  }
+  $('custom').hidden = false
   if (!draft?.proposals.length) add(changes, 'p', '', '没有建议删除的区间。')
   for (const item of draft?.proposals || []) {
     const row = add(changes, 'div', 'proposal')
@@ -337,27 +457,26 @@ function decisions() {
     add(label, 'span', '', item.reason)
     if (item.blocked) add(row, 'small', '', item.blocked)
     input.onchange = () => {
-      const ids = new Set(opt.restore)
+      const next = { ...opt },
+        ids = new Set(opt.restore)
       if (input.checked && item.blocked === '待确认重录') {
         for (const p of draft.proposals) if (p.type === 'retake' && p.blocked) ids.add(p.id)
-        opt.dedupe = true
+        next.dedupe = true
       }
       if (input.checked) ids.delete(item.id)
       else ids.add(item.id)
-      opt.restore = [...ids]
-      preview()
+      next.restore = [...ids]
+      revise(next)
     }
   }
 }
 function captions() {
   $('textList').replaceChildren()
   if (!state.analysis?.cues.length) add($('textList'), 'p', '', '可在导入视频时附上 SRT 字幕。')
+  const visible = new Set(draft?.captions.map((c) => c.id))
   for (const cue of state.analysis?.cues || []) {
-    const row = add(
-      $('textList'),
-      'div',
-      'cue' + (draft?.captions.some((c) => c.id === cue.id) ? '' : ' deleted')
-    )
+    const row = add($('textList'), 'div', 'cue' + (visible.has(cue.id) ? '' : ' deleted'))
+    row.dataset.cue = cue.id
     add(row, 'button', '', clock(cue.start)).onclick = () => seek('source', cue.start)
     const field = add(row, 'textarea', '')
     field.rows = 2
@@ -366,88 +485,199 @@ function captions() {
       opt.edits?.[cue.id] ??
       (opt.scriptCorrections !== false ? state.analysis.guidance?.edits[cue.id] : null) ??
       cue.text
+    let remembered = false
+    field.disabled = state.status === 'working'
+    field.onblur = () => {
+      remembered = false
+    }
     field.oninput = () => {
+      if (!remembered) {
+        editor.rememberText()
+        remembered = true
+      }
       opt.edits ??= {}
       opt.edits[cue.id] = field.value.replace(/\s+/g, ' ')
+      draft = { ...draft, captions: captionsFor(state.analysis, draft.spans, opt) }
+      row.classList.toggle('deleted', !draft.captions.some((c) => c.id === cue.id))
       markDirty()
+      if (!viewer.active() || view !== 'cut') {
+        const first = draft.captions.find((c) => c.id === cue.id)
+        display('cut', first?.start ?? viewer.time())
+      } else draw()
     }
   }
 }
 function markDirty() {
   dirty = true
+  document.body.classList.add('draft')
+  $('swarm').disabled = $('replay').disabled = true
   $('apply').disabled = false
   $('apply').classList.add('primary')
-  $('apply').textContent = '应用修改 · 新版本'
+  $('apply').textContent = incoming ? '核对协作更新' : '应用修改'
 }
-let previewId = 0
-async function preview() {
-  stop()
-  const token = ++previewId
+async function revise(next) {
   try {
-    const result = await api('preview', { options: opt, version: state.version })
-    if (token !== previewId) return
-    draft = result
-    markDirty()
-    prefs()
-    decisions()
-    captions()
-    display('source', video.currentTime)
-    $('summary').textContent = '预计 ' + draft.duration.toFixed(2) + ' 秒 · 待应用'
+    await editor.revise(next)
+    return true
   } catch (e) {
     toast(e.message)
-    opt = structuredClone(state.options || {})
     prefs()
-    draft = state.draft || state.edit
     decisions()
-    captions()
-    dirty = false
-    $('apply').disabled = true
-    draw()
+    $('versions').value = String(state.version)
+    return false
   }
 }
 for (const k of ['pace', 'mode', 'target', 'dedupe', 'burn', 'scriptCorrections'])
   $(k).onchange = () => {
-    opt[k] = ['dedupe', 'burn', 'scriptCorrections'].includes(k)
+    const value = ['dedupe', 'burn', 'scriptCorrections'].includes(k)
       ? $(k).checked
       : k === 'target'
         ? Number($(k).value)
         : $(k).value
-    preview()
+    revise({ ...opt, [k]: value })
   }
-$('custom').onsubmit = (e) => {
+$('custom').onsubmit = async (e) => {
   e.preventDefault()
   const [a, b] = $('custom').querySelectorAll('input')
-  opt.cuts ??= []
-  opt.cuts.push({ start: +a.value, end: +b.value })
-  preview()
-  e.target.reset()
+  if (await revise({ ...opt, cuts: [...(opt.cuts || []), { start: +a.value, end: +b.value }] }))
+    $('custom').reset()
 }
 $('versions').onchange = async () => {
-  opt = await api('restore', { version: state.version, history: +$('versions').value })
-  preview()
-  toast('已载入历史设置。应用后另存为新版本。')
+  try {
+    const next = await api('restore', { version: state.version, history: +$('versions').value })
+    if (await revise(next)) toast('已载入历史设置。应用后另存为新版本。')
+  } catch (e) {
+    toast(e.message)
+  }
+}
+function flagIncoming() {
+  if (incoming) return
+  incoming = true
+  $('apply').textContent = '核对协作更新'
+  $('apply').disabled = false
+  toast('有新的协作修改。点击「核对协作更新」合并到当前草稿。')
+}
+function changeText(value) {
+  if (value === undefined) return '已移除'
+  if (Array.isArray(value)) return value.length + ' 项'
+  if (value?.track)
+    return value.track.toUpperCase() + ' · 第 ' + value.at + ' 帧起 · ' + value.frames + ' 帧'
+  return (
+    {
+      true: '开',
+      false: '关',
+      gentle: '舒缓',
+      balanced: '自然',
+      tight: '紧凑',
+      speech: '口播',
+      manual: '手动',
+      montage: '风景',
+    }[String(value)] ||
+    String(value) ||
+    '留空'
+  )
+}
+function chooseConflict(detail, whole = false, differences = []) {
+  const dialog = $('conflicts')
+  $('conflictDetail').textContent = detail
+  const comparison = $('comparisons')
+  comparison.replaceChildren()
+  for (const item of differences) {
+    const line = add(comparison, 'section', '')
+    add(line, 'b', '', item.name)
+    add(line, 'p', '', '我的　' + changeText(item.mine))
+    add(line, 'p', '', '协作　' + changeText(item.other))
+  }
+  $('acceptMine').textContent = whole ? '仅用我的草稿' : '冲突处用我的'
+  $('acceptOther').textContent = whole ? '仅用协作版' : '冲突处用协作版'
+  dialog.returnValue = ''
+  return new Promise((resolve) => {
+    dialog.onclose = () => resolve(dialog.returnValue)
+    dialog.showModal()
+  })
+}
+async function reconcile() {
+  const local = opt,
+    key = JSON.stringify(opt),
+    project = state.id
+  const fresh = await api('state', null, project)
+  if (!fresh.id || fresh.status === 'working') throw Error('请等当前任务完成后核对')
+  if (fresh.problem) throw Error(fresh.problem)
+  const merge = (preference) => combineDraft(state.options, local, fresh.options, preference)
+  const { conflicts, options, differences } = merge('mine')
+  let combined = options
+  if (conflicts.length) {
+    const pref = await chooseConflict(
+      '有 ' + conflicts.length + ' 处需要选择。其他修改将自动合并，核对后再应用。',
+      false,
+      differences
+    )
+    if (!['mine', 'other'].includes(pref)) return
+    if (pref === 'other') combined = merge('other').options
+  }
+  const validate = (next) =>
+    api('preview', { options: next, version: fresh.version, revision: fresh.revision }, project)
+  let data
+  try {
+    data = await validate(combined)
+  } catch (error) {
+    if (error.status !== 400) throw error
+    const answer = await chooseConflict(
+      '这两份草稿无法一起使用。' + error.message + '。请选择一份预览，原成片会保留。',
+      true
+    )
+    if (!['mine', 'other'].includes(answer)) return
+    combined = answer === 'mine' ? local : fresh.options
+    data = await validate(combined)
+  }
+  if (state.id !== project || JSON.stringify(opt) !== key) throw Error('草稿刚有变化，请重新核对')
+  const pos = viewer.time()
+  stop()
+  state = fresh
+  clientId = project
+  events = fresh.events
+  draft = data
+  opt = structuredClone(combined)
+  incoming = false
+  dirty = true
+  refresh()
+  markDirty()
+  display('cut', pos)
+  $('summary').textContent = '合并预览 · ' + data.duration.toFixed(2) + ' 秒'
+  toast('已载入合并预览，核对后应用即可另存新版本。')
 }
 $('apply').onclick = async () => {
   try {
+    if (incoming) return await reconcile()
     $('apply').disabled = true
     stop()
     video.pause()
-    tab('activity')
+    panel(false)
+    saving = true
+    submitted = { id: state.id, version: state.version, opt: structuredClone(opt), draft }
     await api('render', { options: opt, version: state.version })
     dirty = false
     await load(state.id)
+    saving = false
   } catch (e) {
-    toast(e.message)
+    saving = false
+    submitted = undefined
+    if (e.status === 409) flagIncoming()
+    else toast(e.message)
     $('apply').disabled = false
   }
 }
-let hideSwarm
+let hideSwarm,
+  showPublished = false,
+  saving = false
 function stop() {
   if (hideSwarm) {
+    showPublished = false
     hideSwarm()
     hideSwarm = null
     video.pause()
     $('swarm').querySelector('span').textContent = '协作剪辑'
+    $('swarm').setAttribute('aria-label', '协作剪辑')
     $('phase').textContent = ''
     $('status').textContent = '已完成 · v' + state.version
     summary()
@@ -534,19 +764,22 @@ $('swarm').onclick = async () => {
   if (!state.edit) return
   stop()
   unlock()
-  tab('activity')
+  panel(false)
   $('activity').scrollTop = 0
   $('zoom').value = 1
   $('tracks').style.width = '100%'
+  showPublished = true
   display('cut')
   $('phase').textContent = '读取时间线'
   $('status').textContent = '剪辑回放 · 按操作重排'
   $('swarm').querySelector('span').textContent = '结束剪辑回放'
+  $('swarm').setAttribute('aria-label', '结束剪辑回放')
   $('log').replaceChildren()
   video.pause()
   const steps = schedule(events).map(({ at, e }) => ({ at: at / 11900, e }))
   hideSwarm = swarm({
     video,
+    bin,
     edit: state.edit,
     analysis: state.analysis,
     img,
@@ -646,7 +879,7 @@ $('uploadForm').onsubmit = async (e) => {
     $('upload').close()
     $('uploadMsg').textContent = ''
     e.target.reset()
-    tab('activity')
+    panel(false)
     load(clientId)
   } catch (e) {
     $('uploadMsg').textContent = e.message
@@ -676,9 +909,14 @@ function refresh() {
     $('replay').disabled =
     $('cutView').disabled =
       !state.edit || working
+  $('cutView').disabled = !output() || working
   $('source').disabled = !a
   $('asrLabel').hidden = !state.allowAsr
-  $('name').textContent = state.name || '新项目'
+  $('name').textContent = state.demo ? '山色初晓' : (state.name || '新项目').replace(/\.[^.]*$/, '')
+  $('infoTitle').textContent = state.name || '可剪 Cocut'
+  document.body.classList.toggle('working', working)
+  document.body.classList.toggle('pending', !!state.pending?.length)
+  if (!dirty) document.body.classList.remove('draft')
   $('hint').hidden = !working && !!a
   $('hint').textContent = working ? '正在处理素材…' : '导入视频开始剪辑'
   $('status').textContent = working
@@ -697,11 +935,12 @@ function refresh() {
   crew()
   events.slice(-40).forEach((e) => note(e))
   populate()
+  editor.reset()
   prefs()
   decisions()
   captions()
   if (a) {
-    display(state.edit ? 'cut' : 'source')
+    display(state.edit || state.pending?.length ? 'cut' : 'source')
     if (!working) summary()
     if (state.pending?.length && !working) {
       $('status').textContent = '有 ' + state.pending.length + ' 个角色的提案 · r' + state.revision
@@ -722,6 +961,10 @@ async function load(id) {
   try {
     const value = await api('state', null, id || '')
     if (rid !== refreshId || !value.id) return
+    if (dirty && !saving && state.id === value.id && state.status !== 'working') {
+      if (value.revision !== state.revision || value.version !== state.version) flagIncoming()
+      return
+    }
     stop()
     state = value
     clientId = value.id
@@ -729,7 +972,17 @@ async function load(id) {
     opt = structuredClone(value.options || {})
     draft = value.draft || value.edit
     dirty = false
+    incoming = false
+    if (submitted?.id === value.id && value.status !== 'working') {
+      if (submitted.version === value.version && value.error) {
+        opt = submitted.opt
+        draft = submitted.draft
+        dirty = true
+      }
+      submitted = undefined
+    }
     refresh()
+    if (dirty) markDirty()
   } catch (e) {
     toast(e.message)
   }
@@ -739,13 +992,21 @@ const channel = new EventSource('events')
 channel.onmessage = (msg) => {
   const { id, type, event } = JSON.parse(msg.data)
   if (pinned && pinned !== id) return
+  if (type === 'asset' || type === 'selection') {
+    if (id === clientId) bin.receive(type, event)
+    return
+  }
   if (type === 'proposals') {
     if (id !== clientId) return
-    if (!dirty) load(id)
-    else toast('新的协作提案已到达。为避免覆盖，保存前请先核对新提案。')
+    if (!dirty) load(id).then(() => editor.deliver(event?.layers))
+    else flagIncoming()
     return
   }
   if (type === 'state') {
+    if (dirty && state.status !== 'working' && !saving) {
+      if (id === clientId) flagIncoming()
+      return
+    }
     load(id)
     return
   }
@@ -753,15 +1014,23 @@ channel.onmessage = (msg) => {
   if (event && event.seq > events.length) {
     events.push(event)
     note(event, true)
+    if (event.action === 'asset') editor.deliver([event.layer])
     if (event.action === 'render') $('hint').textContent = event.label
   }
 }
 channel.onopen = () => {
   $('phase').textContent = ''
-  if (!dirty && !replaying && !hideSwarm) load(pinned)
+  if (!replaying && !hideSwarm) load(dirty ? clientId : pinned)
 }
 channel.onerror = () => {
   $('phase').textContent = '正在重连…'
 }
 crew()
 load(pinned)
+
+installContext(() => ({
+  state,
+  draft,
+  dirty,
+  frame: Math.round(viewer.time() * (state.analysis?.meta.fps || 30)),
+}))

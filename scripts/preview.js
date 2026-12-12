@@ -8,21 +8,28 @@ import { once } from 'node:events'
 import { spawn } from 'node:child_process'
 import { stage, phaseAt } from '../public/stage.js'
 import { sequence } from '../public/sequence.js'
-import { createProject, publish } from '../lib/project.js'
+import { studio } from '../lib/studio.js'
 import { sample } from '../lib/options.js'
 import { tools } from '../lib/paint.js'
 import { ff, encode } from '../lib/media.js'
 import { writeScore } from '../lib/score.js'
 const temp = await mkdtemp(join(tmpdir(), 'cocut-preview-'))
-const source = await sample(),
-  project = await createProject({ ...source, dir: temp })
-await publish(project, source.options)
+const source = { ...(await sample()), extras: true }
+const app = await studio({ root: temp, mediaRoot: temp, initial: source })
+const job = app.active
+await job.done
+app.close()
+if (job.error) throw Error(job.error)
+const project = job.p,
+  assets = await Promise.all(
+    [...job.library.items.values()].map(async (item) => ({ ...item, image: await loadImage(item.thumb) }))
+  )
 const { analysis, edit } = project,
   tape = sequence(edit, analysis)
 const motion = JSON.parse(await readFile('public/motion.json', 'utf8'))
 const images = await Promise.all(
   analysis.thumbs.map((t) =>
-    loadImage(join(temp, 'thumb-' + String(t.index + 1).padStart(3, '0') + '.jpg'))
+    loadImage(join(project.dir, 'thumb-' + String(t.index + 1).padStart(3, '0') + '.jpg'))
   )
 )
 const W = 1536,
@@ -31,26 +38,28 @@ const W = 1536,
   canvas = createCanvas(W, H),
   c = canvas.getContext('2d')
 const { box, rule, label, circle } = tools(c)
-const rect = (x, y, width, height) => ({ x, y, width, height })
-const L = 94,
-  w = W - L - 20
+const rect = (x, y, width, height) => ({ x, y, width, height, bottom: y + height })
+const L = 76,
+  w = W - L - 18
 const rows = {
-  ruler: rect(L, 542, w, 21),
-  samples: rect(L, 571, w, 30),
-  marks: rect(L, 608, w, 27),
-  subs: rect(L, 642, w, 32),
-  shots: rect(L, 680, w, 82),
-  audio: rect(L, 768, w, 77),
+  ruler: rect(L, 576, w, 24),
+  samples: rect(L, 604, w, 14),
+  marks: rect(L, 622, w, 18),
+  v2: rect(L, 644, w, 30),
+  subs: rect(L, 678, w, 24),
+  shots: rect(L, 706, w, 52),
+  audio: rect(L, 762, w, 30),
+  a2: rect(L, 796, w, 25),
+  a3: rect(L, 825, w, 25),
 }
 const bank = [],
-  crew = [],
+  crew = [rows.samples],
   ticks = []
-const white = '#f3f4f6',
-  muted = '#a4a7b1',
-  panel = '#1c1d20',
-  line = '#383b41',
-  accent = '#8dddff'
-const colors = ['#76baff', '#56e0ba', '#ff8aae', '#c4a2ff', '#8ccffc']
+const white = '#f0f0f2',
+  muted = '#a3a3aa',
+  panel = '#1b1b1e',
+  line = '#2f2f32',
+  accent = '#a8caff'
 function text(s, x, y, size = 15, color = white, weight = 530, max = 500, align = 'left', face = 'sans') {
   label(s, x, y, size, color, { weight, align, max, face })
 }
@@ -70,109 +79,77 @@ function triangle(x, y, color, s = 10) {
   c.fill()
 }
 function background() {
-  box(0, 0, W, H, '#111215')
-  box(0, 0, W, 49, '#191a1d')
-  c.save()
-  c.translate(20, 10)
-  c.scale(0.87, 0.87)
-  for (let i = 0; i < 2; i++) {
-    c.beginPath()
-    c.moveTo(3, 4)
-    c.lineTo(22, 4)
-    c.lineTo(17, 10)
-    c.lineTo(9, 10)
-    c.lineTo(9, 21)
-    c.lineTo(3, 28)
-    c.closePath()
-    c.fillStyle = white
-    c.fill()
-    c.translate(36, 36)
-    c.rotate(Math.PI)
-  }
-  triangle(17, 18, white, 6)
-  c.restore()
-  text('可剪  Cocut', 61, 25, 22, white, 750)
-  rule(208, 12, 208, 36, line)
-  text('山色初晓 · First Light', 236, 25, 16, '#d5d6dd')
-  circle(1226, 24, 3.4, muted)
-  text('本地', 1237, 25, 14, muted)
-  button('＋  导入素材', 1312, 8, 114, 33)
-  button('导出  ↓', 1444, 8, 72, 33, accent, '#142536')
-  box(5, 54, 371, 436, panel, 6)
-  box(381, 54, 751, 436, '#131417', 5)
-  box(1137, 54, 394, 436, panel, 6)
-  text('素材库', 24, 79, 16, white, 670)
-  text('示例项目', 280, 79, 14, muted)
-  rule(6, 99, 376, 99, line)
-  text('00:24.00     /     1280 × 720', 23, 122, 13, muted, 500, 317, 'left', 'mono')
-  for (let i = 0; i < 6; i++) {
-    const x = 22 + (i % 3) * 114,
-      y = 143 + Math.floor(i / 3) * 72,
-      index = Math.min(images.length - 1, Math.floor(((i + 0.35) * images.length) / 6))
-    const thumb = images[index]
-    bank.push(rect(x, y, 108, 64))
+  box(0, 0, W, H, '#0a0a0c')
+  box(0, 0, W, 49, panel)
+  text('可剪 Cocut', 20, 25, 20, white, 700)
+  text('⌄', 141, 22, 15, muted)
+  text('山色初晓', W / 2, 25, 16, white, 540, 320, 'center')
+  button('协作剪辑', 1292, 8, 107, 33, '#303033')
+  button('导出  ↓', 1420, 8, 95, 33, white, '#1a1a1c')
+  box(0, 51, 334, 476, panel)
+  box(336, 51, W - 336, 476, panel)
+  text('素材库', 18, 76, 16, white, 640)
+  button('＋  导入', 239, 61, 78, 31)
+  box(16, 106, 302, 39, '#27272a', 6)
+  text('拖入视频、图片或音频', 167, 126, 14, muted, 450, 270, 'center')
+  rows.assets = {}
+  const items = [
+    {
+      id: 'main',
+      name: '山色初晓',
+      image: images[Math.floor(images.length * 0.65)],
+      duration: analysis.meta.duration,
+    },
+    ...assets,
+  ]
+  for (const [i, item] of items.entries()) {
+    const x = 16 + (i % 2) * 156,
+      y = 161 + Math.floor(i / 2) * 119
+    const tile = rect(x, y, 146, 82)
+    if (!i) bank.push(tile)
+    else rows.assets[item.id] = { ...item, rect: tile }
     c.save()
     c.beginPath()
-    c.roundRect(x, y, 108, 64, 5)
+    c.roundRect(x, y, 146, 82, 5)
     c.clip()
-    c.drawImage(thumb, x, y, 108, 64)
-    box(x + 58, y + 43, 49, 19, '#0008', 3)
-    text(stamp(analysis.thumbs[index].time).slice(0, 5), x + 62, y + 52, 12, white, 550, 49, 'left', 'mono')
+    c.drawImage(item.image, x, y, 146, 82)
+    if (item.duration) {
+      box(x + 89, y + 59, 53, 20, '#000a', 3)
+      text(stamp(item.duration).slice(0, 5), x + 115, y + 69, 12, white, 560, 49, 'center', 'mono')
+    }
+    if (!i) {
+      box(x + 4, y + 4, 41, 21, '#0a0a0da0', 4)
+      text('主片', x + 11, y + 15, 12)
+    }
     c.restore()
+    text(item.name, x + 2, y + 99, 14, '#dbdbdf', 480, 143)
   }
-  text('剪辑设置', 24, 304, 15, muted)
-  rule(24, 319, 354, 319, line)
-  for (const [i, name] of ['剪辑方式', '停顿处理'].entries()) {
-    text(name, 24, 345 + i * 41, 15, '#cfd2d8')
-    button(i ? '自然   ⌄' : '口播精剪   ⌄', 230, 327 + i * 41, 123, 33)
-  }
-  for (let i = 0; i < 2; i++) {
-    text(i ? '字幕压入画面' : '去除连续同句', 24, 425 + i * 36, 15, '#cfd2d8')
-    box(317, 416 + i * 36, 36, 20, accent, 14)
-    circle(343, 426 + i * 36, 7, '#142536')
-  }
-  text('原片', 404, 78, 15, muted)
-  button('成片', 459, 63, 59, 29)
-  text('24.0s   →   15.8s', 544, 78, 14, muted)
-  text('720p   ·   24 fps', 989, 78, 14, muted)
-  box(381, 99, 751, 346, '#090a0e')
-  text('◀', 703, 468, 17, white)
-  box(746, 460, 4, 16, white)
-  box(754, 460, 4, 16, white)
-  triangle(800, 468, white, 9)
-  for (let i = 0; i < 5; i++) box(1043 + 5 * i, 468 - 2 * i, 3, 4 * i + 2, muted, 1)
-  text('⛶', 1095, 467, 18)
-  for (const [i, name] of ['协作动态', '剪点', '字幕'].entries())
-    text(name, 1160 + i * 98, 79, 16, i ? muted : white, 620)
-  rule(1137, 100, 1530, 100, line)
-  rule(1160, 99, 1228, 99, accent, 2)
-  circle(1163, 126, 4, accent)
-  text('剪辑回放  ·  按操作重排', 1179, 127, 15)
-  for (const [i, name] of ['镜头', '音频', '叙事', '字幕', '主剪'].entries()) {
-    const y = 168 + 32 * i
-    c.save()
-    c.translate(1166, y)
-    c.rotate(-0.65)
-    triangle(0, 0, colors[i], 7)
-    c.restore()
-    text(name, 1187, y, 15)
-    crew.push(rect(1170, y - 12, 318, 24))
-  }
-  rule(1159, 316, 1507, 316, line)
-  text('执行记录', 1159, 342, 15, muted)
-  box(5, 495, W - 10, H - 500, panel, 5)
-  text('时间线', 22, 517, 16, white, 650)
-  button('v1   ⌄', 91, 502, 64, 29)
-  button('协作剪辑', 180, 502, 108, 29, '#2c3b44', accent)
-  text('Ⅱ', 319, 518, 13)
-  rule(5, 540, W - 5, 540, line)
-  for (const [i, name] of ['采样', '剪点', '字幕', '画面', '音频'].entries()) {
+  text('原片', 361, 70, 14, muted)
+  button('成片', 414, 56, 57, 26)
+  box(336, 86, W - 336, 396, '#09090b')
+  const cx = 936
+  box(cx - 6, 496, 4, 16, white)
+  box(cx + 2, 496, 4, 16, white)
+  c.save()
+  c.translate(cx - 50, 504)
+  c.scale(-1, 1)
+  triangle(0, 0, white, 7)
+  c.restore()
+  triangle(cx + 50, 504, white, 7)
+  text('⛶', 1490, 504, 18, muted)
+  box(0, 529, W, H - 529, panel)
+  text('时间线', 18, 552, 16, white, 650)
+  rule(90, 542, 90, 562, line)
+  button('暂停', 111, 538, 62, 29)
+  rule(0, 574, W, 574, line)
+  const names = ['采样', '剪点', 'V2  覆盖', '字幕', 'V1  主片', 'A1  原声', 'A2  配乐', 'A3  音效']
+  for (const [i, name] of names.entries()) {
     const r = Object.values(rows)[i + 1]
-    box(r.x, r.y, r.width, r.height, '#212328', 4)
-    text(name, 33, r.y + r.height / 2, 14, '#b8bbc4')
-    box(19, r.y + r.height / 2 - 4, 6, 8, ['#8591a4', accent, '#c4a2ff', '#76baff', '#56c8dc'][i], 1)
+    box(r.x, r.y, r.width, r.height, '#232326', 4)
+    text(name, 14, r.y + r.height / 2, 13, '#b8bbc4')
   }
 }
+
 background()
 const chrome = createCanvas(W, H)
 chrome.getContext('2d').drawImage(canvas, 0, 0)
@@ -194,40 +171,22 @@ const draw = stage({
     }
   },
 })
-const events = project.events.filter((e) =>
-  ['cue', 'sample', 'cut', 'splice', 'place', 'verify', 'verified'].includes(e.action)
-)
 function render(pic, t) {
   c.drawImage(chrome, 0, 0)
-  c.drawImage(pic, 448, 99, 616, 346)
+  c.drawImage(pic, 584, 86, 704, 396)
   const p = t / edit.duration
-  text(stamp(t), 402, 468, 14, white, 650, 92, 'left', 'mono')
-  text('/  ' + stamp(edit.duration), 489, 468, 14, muted, 500, 106, 'left', 'mono')
-  const n = Math.floor((events.length - 1) * p)
-  const latest = events.slice(0, n + 1)
-  for (const [i, role] of ['vision', 'sound', 'story', 'captions', 'master'].entries()) {
-    const event = latest.findLast((e) => e.role === role)
-    text(event?.label || '等待中', 1502, 168 + 32 * i, 14, event ? colors[i] : muted, 550, 248, 'right')
-  }
-  text('#' + String(events[n].seq).padStart(3, '0'), 1506, 342, 13, muted, 600, 110, 'right', 'mono')
-  for (let i = 0; i < 4; i++) {
-    const e = events[n - i]
-    if (!e) continue
-    const y = 377 + i * 29
-    circle(1164, y, 2.2, muted)
-    text(e.label, 1180, y, 14, '#c7cad2', 500, 234)
-    text(stamp(e.time), 1506, y, 13, muted, 500, 78, 'right', 'mono')
-  }
-  box(347, 515, 220, 5, '#52545c', 4)
-  box(347, 515, 220 * p, 5, accent, 4)
-  circle(347 + 220 * p, 517, 6, accent)
-  text(phaseAt(p), 594, 517, 15, accent)
+  text(stamp(t), 356, 505, 14, white, 650, 92, 'left', 'mono')
+  text('/  ' + stamp(edit.duration), 439, 505, 14, muted, 500, 106, 'left', 'mono')
+  box(196, 550, 222, 4, '#52545c', 4)
+  box(196, 550, 222 * p, 4, accent, 4)
+  circle(196 + 222 * p, 552, 6, accent)
+  text(phaseAt(p), 437, 552, 14, '#d4d4d6')
   const { active } = draw(p, rows, { width: W, height: H })
   maxCrew = Math.max(maxCrew, active)
   text(
-    active + ' 个光标     ·     ' + tape.actions.length + ' 条操作',
-    1507,
-    518,
+    active + ' 个光标    ·    ' + tape.actions.length + ' 条操作',
+    1511,
+    552,
     14,
     muted,
     500,
@@ -238,12 +197,12 @@ function render(pic, t) {
 await mkdir('docs', { recursive: true })
 await mkdir('dev', { recursive: true })
 try {
-  const movie = join(temp, 'v1', 'cut.mp4')
+  const movie = join(project.dir, 'v1', 'cut.mp4')
   await encode([
     '-i',
     movie,
     '-vf',
-    'fps=' + fps + ',scale=616:346',
+    'fps=' + fps + ',scale=704:396',
     '-q:v',
     2,
     join(temp, 'scene-%04d.jpg'),
@@ -282,7 +241,7 @@ try {
     now = i / fps
     const pic = await loadImage(join(temp, 'scene-' + String(i + 1).padStart(4, '0') + '.jpg'))
     render(pic, now)
-    if (i === (Number(process.env.COCUT_COVER_FRAME) || 230))
+    if (i === (Number(process.env.COCUT_COVER_FRAME) || 304))
       await writeFile('docs/studio.jpg', canvas.toBuffer('image/jpeg', 94))
     if (!child.stdin.write(Buffer.from(canvas.data()))) await once(child.stdin, 'drain')
   }
