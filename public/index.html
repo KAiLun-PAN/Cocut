@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>可剪 Cocut · AI 自动剪辑台</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <svg style="display: none" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="cursor" viewBox="0 0 26 29">
+        <path
+          d="M2 2L23 15L13 17L9 27Z"
+          stroke-linejoin="round"
+          stroke-width="2"
+          stroke="white"
+          fill="currentColor"
+        />
+      </symbol>
+      <symbol id="re" viewBox="0 0 24 24"><path d="M3 5v6h6M3.5 11a8.5 8.5 0 1 1 2 7" /></symbol>
+      <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" /></symbol>
+      <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" /></symbol>
+      <symbol id="film" viewBox="0 0 24 24">
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M7 4v16M17 4v16M3 9h4m-4 6h4m10-6h4m-4 6h4" />
+      </symbol>
+      <symbol id="wave" viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4" /></symbol>
+      <symbol id="cc" viewBox="0 0 24 24">
+        <rect x="2" y="5" width="20" height="14" rx="3" />
+        <path d="M10 10a2.7 2.7 0 1 0 0 4m8-4a2.7 2.7 0 1 0 0 4" />
+      </symbol>
+      <symbol id="cut" viewBox="0 0 24 24">
+        <circle cx="6" cy="6" r="3" />
+        <circle cx="6" cy="18" r="3" />
+        <path d="M8 8l12 12M8 16 20 4" />
+      </symbol>
+      <symbol id="sound" viewBox="0 0 24 24">
+        <path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14" />
+      </symbol>
+      <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 9l6 6m0-6-6 6" /></symbol>
+      <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5" /></symbol>
+      <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l14-8z" fill="currentColor" /></symbol>
+      <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4" /></symbol>
+      <symbol id="prev" viewBox="0 0 24 24"><path d="M5 5v14m14-14v14L8 12z" /></symbol>
+      <symbol id="ticks" viewBox="0 0 24 24"><path d="M5 4v16m7-16v16m7-16v16M2 9h6m1 6h6m1-7h6" /></symbol>
+    </svg>
+    <header>
+      <strong class="brand"
+        ><svg viewBox="0 0 36 36" class="logo" aria-hidden="true">
+          <path fill="currentColor" stroke="none" d="M3 4h19l-5 6H9v11l-6 7zM33 32H14l5-6h8V15l6-7z" />
+          <path fill="currentColor" stroke="none" d="m13 12 11 6-11 6z" /></svg
+        >可剪 <em>Cocut</em></strong
+      >
+      <span class="sep"></span><span id="name">正在载入项目</span> <span class="spacer"></span
+      ><span class="privacy"><i></i> 本地</span>
+      <button id="import">
+        <svg><use href="#plus" /></svg>导入素材
+      </button>
+      <button class="primary" id="download">
+        <svg><use href="#down" /></svg>导出
+      </button>
+    </header>
+    <main>
+      <aside class="bin">
+        <div class="bar">
+          <b>素材库</b><span class="spacer"></span><button class="plain small" id="demo">示例项目</button>
+        </div>
+        <div class="scroll">
+          <div id="sourceInfo"></div>
+          <div id="bank"></div>
+          <div class="subhead">剪辑设置</div>
+          <div class="prefs">
+            <label
+              >剪辑方式<select id="mode">
+                <option value="speech">口播精剪</option>
+                <option value="montage">画面集锦</option>
+                <option value="manual">手动选段</option>
+              </select></label
+            >
+            <label id="pacing"
+              >停顿处理<select id="pace">
+                <option value="gentle">舒缓</option>
+                <option value="balanced" selected>自然</option>
+                <option value="tight">紧凑</option>
+              </select></label
+            >
+            <label id="duration" hidden
+              >目标秒数<input type="number" id="target" min="1" max="14400" value="15"
+            /></label>
+            <label>去除连续同句<input id="dedupe" type="checkbox" /></label>
+            <label id="scriptFixLabel" hidden
+              >提词稿校对<input id="scriptCorrections" type="checkbox"
+            /></label>
+            <label>字幕压入画面<input id="burn" type="checkbox" /></label>
+          </div>
+        </div>
+        <button id="apply" disabled>应用修改</button>
+      </aside>
+      <section class="viewer">
+        <div class="bar">
+          <div class="switch">
+            <button id="source">原片</button><button id="cutView" class="on">成片</button>
+          </div>
+          <span id="compare"></span><span class="spacer"></span><span id="spec"></span>
+        </div>
+        <div id="screen">
+          <video id="movie" playsinline preload="auto"></video>
+          <div id="caption"></div>
+          <div id="hint" hidden></div>
+        </div>
+        <div class="transport">
+          <div class="mono"><span id="now">00:00.00</span><span id="total"></span></div>
+          <div class="group">
+            <button class="plain" id="previous" title="上一段">
+              <svg><use href="#prev" /></svg></button
+            ><button class="plain" id="toggle" title="播放或暂停（空格）">
+              <svg><use href="#play" /></svg></button
+            ><button class="plain" id="next" title="下一段">
+              <svg style="transform: scaleX(-1)"><use href="#prev" /></svg>
+            </button>
+          </div>
+          <div class="group">
+            <button class="plain" id="volume" title="视频静音">
+              <svg><use href="#sound" /></svg></button
+            ><button id="fullscreen" class="plain" title="全屏">
+              <svg><use href="#expand" /></svg>
+            </button>
+          </div>
+        </div>
+      </section>
+      <aside class="review">
+        <div class="bar tabs">
+          <button class="on" data-tab="activity">协作动态</button><button data-tab="decisions">剪点</button
+          ><button data-tab="script">字幕</button>
+        </div>
+        <div class="scroll" id="activity">
+          <div id="status"></div>
+          <div id="crew"></div>
+          <div class="subhead">执行记录<span class="spacer"></span><span id="count"></span></div>
+          <div id="log"></div>
+        </div>
+        <div class="scroll" id="decisions" hidden>
+          <div class="help">点时间码回看原片。勾选要删除的部分，应用后生成新版本。</div>
+          <div id="changes"></div>
+          <form id="custom">
+            <b>删除原片区间</b>
+            <div class="group">
+              <input type="number" required min="0" step="0.001" placeholder="起点 / 秒" /><input
+                required
+                type="number"
+                min="0"
+                step="0.001"
+                placeholder="终点 / 秒"
+              /><button>添加</button>
+            </div>
+          </form>
+        </div>
+        <div class="scroll" id="script" hidden>
+          <div class="help">按原片时间校对。修改字幕不会改动声音。</div>
+          <div id="textList"></div>
+        </div>
+      </aside>
+    </main>
+    <section class="timeline">
+      <div class="bar">
+        <b>时间线</b
+        ><select id="versions" aria-label="历史版本"></select>
+        <span class="sep"></span
+        ><button id="swarm" title="回放这版的实际剪点、拖放和吸附过程。光标数量按操作分配">
+          <svg><use href="#cursor" /></svg><span>协作剪辑</span></button
+        ><button id="replay">
+          <svg><use href="#re" /></svg><span>事件回放</span>
+        </button>
+        <button class="plain" id="fx" title="光标音效">
+          <svg><use href="#sound" /></svg>
+        </button>
+        <div id="scrub" hidden>
+          <button id="hold">暂停</button
+          ><input
+            id="playbackRange"
+            type="range"
+            min="0"
+            max="1000"
+            step="1"
+            value="0"
+            aria-label="剪辑回放进度"
+          />
+        </div>
+        <span id="phase"></span><span class="spacer"></span><span id="summary"></span>
+        <div class="zoom">
+          <span>−</span
+          ><input
+            id="zoom"
+            type="range"
+            aria-label="时间线缩放"
+            min="1"
+            max="6"
+            value="1"
+            step=".25"
+          /><span>＋</span>
+        </div>
+      </div>
+      <div class="strip">
+        <div class="labels">
+          <span></span
+          ><span
+            ><svg><use href="#ticks" /></svg>采样</span
+          ><span
+            ><svg><use href="#cut" /></svg>剪点</span
+          ><span
+            ><svg><use href="#cc" /></svg>字幕</span
+          ><span
+            ><svg><use href="#film" /></svg>画面</span
+          ><span
+            ><svg><use href="#wave" /></svg>音频</span
+          >
+        </div>
+        <div id="rail">
+          <div id="tracks">
+            <div id="ruler"></div>
+            <div id="samples" class="lane"></div>
+            <div id="marks"></div>
+            <div id="subs"></div>
+            <div id="shots"></div>
+            <div id="audio" class="lane"><canvas></canvas></div>
+            <div id="needle"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <div id="pointers" aria-hidden="true"></div>
+    <dialog id="upload">
+      <form id="uploadForm">
+        <h2>导入本地素材</h2>
+        <p>原片保留不动。处理结果写入本机项目目录。</p>
+        <label>视频<input id="file" type="file" accept=".mp4,.mov,.mkv,.m4v,.webm,.avi" required /></label>
+        <label>字幕（可选）<input id="srt" type="file" accept=".srt" /></label>
+        <label>提词稿（可选）<input id="guide" type="file" accept=".txt" /></label>
+        <label>识别重录口令并保留后一次<input type="checkbox" id="removeRetakes" /></label>
+        <label id="asrLabel" hidden>本地语音转写（首次下载模型）<input type="checkbox" id="asr" /></label>
+        <label
+          >方式<select id="importMode">
+            <option value="speech">口播精剪 · 缩短停顿</option>
+            <option value="montage">画面集锦 · 无对白素材</option>
+            <option value="manual">手动选段 · 保留全部</option>
+          </select></label
+        >
+        <p id="uploadMsg"></p>
+        <div class="actions">
+          <button type="button" data-close>取消</button
+          ><button class="primary" type="submit">开始剪辑</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="exports">
+      <h2>导出当前版本</h2>
+      <p id="outInfo"></p>
+      <div id="links"></div>
+      <div class="actions"><button data-close>完成</button></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

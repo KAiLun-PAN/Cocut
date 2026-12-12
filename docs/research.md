@@ -1,0 +1,31 @@
+# 从多光标演示到可以验收的剪辑
+
+## 找到的参照
+
+| 参照 | 可以验证的能力 | 可剪采用的做法 |
+| --- | --- | --- |
+| [Screen Swarm](https://github.com/currenttime/swarm-video-skill) | 以成片为输入，合成彩色光标与逐渐铺开的时间线。与用户描述的剪映背景、多鼠标视频最接近。仅凭描述无法确认原视频的具体出处。 | 复现上游工作台，提取 MIT 许可的动作节奏，保留署名。重新计算落点，驱动真实区间的拖放、切分、移除、吸附与字幕定位。 |
+| [Swarm Cursors](https://github.com/DhvanilPatel/swarm-cursors) | 多指针的视觉语言。 | 在自己的剪辑台里画光标，无需系统级鼠标控制或桌面权限。 |
+| [AIYOUMOVIE](https://github.com/yubowen123/AIYOUMOVIE) | 短剧剪辑、计划审阅、多光标、字幕和配乐。 | 把计划和执行分开，检查每条提议及最终结果。光标数量无法证明并行推理。 |
+| [ChatCut 插件](https://github.com/ChatCut-Inc/agent-plugin) 和 [安装说明](https://chatcut.io/docs/agent-plugin) | 可为宿主 Agent 提供工具与剪辑技能，涵盖素材、自动剪辑和可编辑时间线等。口述的 Check 可能是这款软件，尚未得到确认。 | 一个 stdio MCP 服务同时提供本机 Studio。能复用宿主能力，基础剪辑无需单独注册。 |
+| [FormCut](https://github.com/nodemode-dev/formcut) | 开源多轨编辑、MCP 与本机媒体处理。 | 先把口播、集锦、可核验的帧映射做好。 |
+| [另一款 Cocut](https://github.com/siennachen2002/cocut) 和 [AI Cut](https://github.com/heshengtao/ai-cut) | 已有相近名称和工作流。 | 本项目用完整名称「可剪 Cocut」，分享完整仓库地址和带所有者的包名。 |
+
+## 如何分工
+
+1. 抽帧、静音检测、语音或字幕处理可同时读一份素材。工作线程只产出带源时间的证据。
+2. 在同一版素材上并发提交独立提议。叙事处理重录，声音决定停顿，字幕做局部修订，画面可锁定敏感区间。改动同一个字段的角色必须先解决冲突。保留区和被半截切开的字幕会阻止对应的删除建议。
+3. 单一合并器把确认的建议转换成半开区间的整数帧，在同一条输出坐标轴上重排。字幕按同一个偏移量移动。由动作清单反算保留区间后再生成 FFmpeg 滤镜。
+4. 一次提交生成一个版本。检查帧数、音视频时长，并重新解码有声区间以捕获误静音。音质、语义、节奏和视觉表现仍需观看和回听。
+5. 事件流记录工种、动作、时间、输入证据和结果。可视化展示可公开的工作记录，不收集或生成模型内部推理。动作回放按可读速度重新计时，着色光标可以代表同一工种中的多项工作。
+
+## 成本与限制
+
+- 最低成本路径为本地媒体分析和 SRT，不需要调用模型。转写可用 [faster-whisper](https://github.com/SYSTRAN/faster-whisper)，首次拉取代码和模型需要网络。
+- 连接宿主时见 [Codex MCP](https://developers.openai.com/codex/mcp/) 和 [Claude Code MCP](https://code.claude.com/docs/en/mcp)。模型调用费用和宿主订阅取决于用户环境。把同一份长字幕完整送给多个模型会重复消耗上下文。
+- 本地兼容接口可用 [MLX LM Server](https://github.com/ml-explore/mlx-lm/blob/main/mlx_lm/SERVER.md)。多个请求在客户端同时发出并不保证 GPU 并行执行。小任务可能更适合一次模型请求。
+- FFmpeg [音视频滤镜](https://ffmpeg.org/ffmpeg-filters.html)负责裁剪、转码和压字幕。XML 按 [Apple 的旧版格式](https://developer.apple.com/library/archive/documentation/AppleApplications/Reference/FinalCutPro_XML/DTD/DTD.html)导出基础片段。跨软件导入需在目标版本中复核。
+
+## 验收标准
+
+测试时固定媒体、转写结果、简报、模型和参数，比较单角色与并发角色的保留帧、字幕、接缝、耗时和令牌量。结构相等仅证明这一份决策一致。要声称剪辑质量相当，仍需要在未用于开发的不同说话人、题材和收音条件上做盲听盲看。应记录切掉有效字、残留口令、错误数字、字幕超出安全区、失配的插图和音效掩盖说话等问题。

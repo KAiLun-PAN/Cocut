@@ -1,0 +1,60 @@
+{
+  "name": "@kailun-pan/cocut",
+  "version": "0.5.0",
+  "description": "A local-first, observable parallel video editor and MCP server",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "cocut": "./bin/cocut.js"
+  },
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "public",
+    "skills",
+    "examples",
+    "README.md",
+    "LICENSE",
+    "NOTICE.md",
+    "third_party"
+  ],
+  "scripts": {
+    "start": "node bin/cocut.js studio",
+    "demo": "node bin/cocut.js demo",
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "sample": "node scripts/fixture.js"
+  },
+  "dependencies": {
+    "@ffmpeg-installer/ffmpeg": "1.1.0",
+    "@ffprobe-installer/ffprobe": "2.1.2",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7",
+    "@napi-rs/canvas": "1.2.1"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.2"
+  },
+  "homepage": "https://github.com/KAiLun-PAN/Cocut#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KAiLun-PAN/Cocut.git"
+  },
+  "bugs": {
+    "url": "https://github.com/KAiLun-PAN/Cocut/issues"
+  },
+  "keywords": [
+    "video-editing",
+    "automatic-video-editing",
+    "multi-agent",
+    "mcp",
+    "codex",
+    "claude-code",
+    "ffmpeg",
+    "speech",
+    "ai-video-editor",
+    "自动剪辑"
+  ]
+}
