@@ -214,7 +214,7 @@ const proc = spawn(
     '-i',
     'scripts/narration.flac',
     '-filter_complex',
-    '[1:a]volume=0.26[bed];[bed][2:a]amix=inputs=2:normalize=0:duration=first[a]',
+    '[1:a]volume=0.26[bed];[bed][2:a]amix=inputs=2:duration=first:dropout_transition=0,volume=2[a]',
     '-map',
     '0:v',
     '-map',

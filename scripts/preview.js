@@ -299,7 +299,7 @@ try {
     '-i',
     sound,
     '-filter_complex',
-    '[1:a]volume=0.86[voice];[voice][2:a]amix=inputs=2:duration=shortest:normalize=0[a]',
+    '[1:a]volume=0.86[voice];[voice][2:a]amix=inputs=2:duration=shortest:dropout_transition=0,volume=2[a]',
     '-map',
     '0:v',
     '-map',
