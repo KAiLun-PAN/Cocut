@@ -56,7 +56,7 @@ See the executable [MCP integration test](../test/mcp.test.js) and the optional 
 - For work in progress, `begin` with a name and optional existing code path. Pass the returned asset ID and generation to `progress`, then `finish` with the completed file. Report failures with `fail`. To replace a generated asset, `begin` with its existing asset ID and use the new generation. The host is responsible for creating the output. Cocut never executes the code.
 - A linked file change updates the browser draft where the placement still fits. Old versions keep their media revision. For direct MCP export, inspect `swarm_status` and pass a complete updated `overrides.layers` to `swarm_render` when replacing an already published placement. Never assume a browser draft was committed.
 
-## Two additional roles
+## Pictures, music and graphics
 
 The `picture` and `music` roles can submit placements concurrently with the four roles above. Inspect the timeline before choosing frame ranges, especially when another role changes its length. Replace the placeholders with actual IDs and pass one patch per call.
 
@@ -76,3 +76,33 @@ The `picture` and `music` roles can submit placements concurrently with the four
 `at` is the first output frame. `from` is the first frame in the placed media, measured at the project rate. `frames` is a positive duration in frames. A private project copy pins the revision. Use `v2` or `v3` for pictures, with `fit` of `cover`, `contain` or `pip`. For `pip`, set `scale` from 0.1 to 1 and `x`, `y` from 0 to 1 within remaining space. Audio uses `a2` or `a3` and linear `gain` from 0 to 2. The optional `follow` flag ties a layer to the source frame under its start during interactive reordering. A track cannot overlap itself. A plan accepts at most 64 secondary placements. To edit the primary directly, supply `overrides.primary` with an ordered list of `{id,from,to}` in source frames, excluding `to`. Optional `gain` applies to that clip's original audio.
 
 The standalone CLI bridge is enabled by `cocut studio`. A stdio server owns its own board and uses MCP tools directly. Browser WebMCP inspection is read-only. See the [Studio guide](studio.md) for interactive editing and code updates.
+
+## Speech, graphic direction and Vlog
+
+For speech use `swarm_open` with a timed SRT, or `asr: true` when enabled at startup. `scriptCaptions` expects a checked, line-broken transcript. Weak matches or changed digits stop the alignment. Inspect `reviewLines`, `unresolved`, `retakes` and `scenes` via `swarm_status` before proposing edits.
+
+```json
+{
+  "file": "talk.mp4",
+  "srt": "talk.srt",
+  "script": "reviewed.txt",
+  "scriptCaptions": true,
+  "options": { "style": "studio", "pace": "spoken", "trim": true, "music": "soul" }
+}
+```
+
+A seventh role can direct graphics on the same board. Pass this example as the `patch` object in `swarm_propose`. Use real cue IDs. Keep any claims, numbers and wording faithful to the source.
+
+```json
+{
+  "role": "graphics",
+  "art": [
+    {"cue": 3, "kind": "speaker"},
+    {"cue": 4, "kind": "flow", "title": "镜头顺序", "lines": ["远景", "细节", "收尾"], "hold": 3}
+  ]
+}
+```
+
+Choose `speaker` for clean footage, or `label`, `metric`, `chapter`, `question`, `quote`, `compare`, `steps`, `punch`, `checklist`, `flow`, `duo`, `switch` or `stamp`. A card references a caption ID, follows it across cuts, and can span 1–6 cues with `hold`. Set `seconds` (0.45–8) to override timing. Provide up to three short lines. Use `highlight` only for text present in the caption or title. Replacing a saved direction requires the entire updated `overrides.art` array on `swarm_render`. Check the draft first.
+
+For a Vlog, call `swarm_montage` with `{"files":["wide.mp4","detail.mov","end.webm"],"target":16,"aspect":"portrait","music":"scenic"}`. Supply 2–24 clips in story order. Select `auto`, `portrait`, `landscape` or `square` for framing and `scenic`, `soul`, `talk` or `off` for the score. Inspect `reel.shots` and `draft.options.primary` in `swarm_status`. The project uses a 30 fps intermediate with trim handles. Each primary span must stay inside one source shot. Check centered crops and ambience in the final render. Use the usual revision and render flow.

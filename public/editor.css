@@ -405,10 +405,9 @@ body.editView:not(.showtime) #tracks > .cutOnly {
 }
 body.editView:not(.showtime) .labels,
 body.editView:not(.showtime) #tracks {
-  grid-template-rows: 24px minmax(22px, 0.85fr) minmax(22px, 0.85fr) minmax(19px, 0.64fr) minmax(
-      42px,
-      1.7fr
-    ) minmax(20px, 0.85fr) minmax(19px, 0.8fr) minmax(19px, 0.8fr);
+  grid-template-rows:
+    24px minmax(22px, 0.85fr) minmax(22px, 0.85fr) minmax(19px, 0.64fr) minmax(42px, 1.7fr)
+    minmax(20px, 0.85fr) minmax(19px, 0.8fr) minmax(19px, 0.8fr);
   gap: 3px;
 }
 .labels .cutOnly {
@@ -708,10 +707,9 @@ body.editView:not(.showtime) #tracks {
 }
 .showtime.placing #tracks,
 .showtime.placing .labels {
-  grid-template-rows: 22px minmax(12px, 0.47fr) minmax(14px, 0.49fr) var(--v3,) var(--v2,) minmax(
-      19px,
-      0.72fr
-    ) minmax(34px, 1.4fr) minmax(20px, 0.94fr) var(--a2,) var(--a3,);
+  grid-template-rows:
+    22px minmax(12px, 0.47fr) minmax(14px, 0.49fr) var(--v3,) var(--v2,) minmax(19px, 0.72fr)
+    minmax(34px, 1.4fr) minmax(20px, 0.94fr) var(--a2,) var(--a3,);
   gap: 3px;
 }
 .place-v2 {
@@ -735,4 +733,110 @@ body.editView:not(.showtime) #tracks {
 .place-a2 #tracks #a2,
 .place-a3 #tracks #a3 {
   display: flex;
+}
+
+#mixScreen .draftTitles {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+}
+#mixScreen .draftTitles[hidden] {
+  display: none;
+}
+
+#settings,
+#artDialog {
+  max-height: 90vh;
+  overflow: auto;
+}
+#artDialog {
+  width: min(420px, 94vw);
+}
+#artDialog textarea,
+#artDialog input,
+#artDialog select {
+  width: 65%;
+}
+#artSource {
+  color: #b6b6be;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#textList .cueArt {
+  float: right;
+  padding: 1px 7px 2px;
+  background: #ffffff0d;
+  border-radius: 5px;
+  color: #c6c6cb;
+  font: 11px var(--font, sans-serif);
+}
+#textList .cueArt:hover {
+  background: #ffffff22;
+}
+.listenAgain {
+  font-size: 10px;
+  color: #ffdb8b;
+  margin-left: 5px;
+}
+
+#buildMontage {
+  padding: 5px 7px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+#montageDialog p,
+#reelInfo {
+  color: var(--muted, #aaa);
+  font-size: 12px;
+  line-height: 1.6;
+}
+#reelSeconds {
+  width: 96px;
+  text-align: right;
+}
+#takeList {
+  max-height: min(36vh, 365px);
+  overflow: auto;
+  margin: 16px 0;
+  padding: 0 1px;
+}
+.takeRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 0;
+  border-bottom: 1px solid #303137;
+}
+.takeRow label {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+  gap: 9px;
+  justify-content: flex-start;
+}
+.takeRow img {
+  width: 60px;
+  height: 36px;
+  background: #14151a;
+  object-fit: cover;
+  border-radius: 3px;
+}
+.takeRow span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.takeRow button {
+  min-width: 22px;
+  padding: 3px 5px;
+}
+.takeRow small {
+  font-variant-numeric: tabular-nums;
+  color: #a3a5ae;
+}
+.takeRow:has(input:not(:checked)) label {
+  opacity: 0.55;
 }

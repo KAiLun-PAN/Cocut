@@ -2,7 +2,8 @@
 import { parseArgs } from 'node:util'
 import { resolve, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { mkdir, mkdtemp, readFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { editSchema, sample, subtitleFile, transcribe } from '../lib/options.js'
 import { createProject, publish } from '../lib/project.js'
@@ -11,9 +12,14 @@ import { studio } from '../lib/studio.js'
 
 const help = `可剪 Cocut · local video editor
   cocut studio [input.mp4] [--resume project-uuid] [--srt subtitles.srt] [--port 0] [--asr]
+  cocut montage first.mp4 second.mp4 [...files] [--target 18] [--music scenic|soul|talk|off]
+                     [--aspect auto|landscape|portrait|square] [--out directory]
+  cocut studio first.mp4 second.mp4 [...files] [--target 18] [--aspect auto]
   cocut demo [--out directory] [--agents team|solo --brief "..."]
   cocut cut input.mp4 [--srt file.srt | --asr] [--dedupe] [--burn] [--script script.txt]
-                     [--pace gentle|balanced|tight] [--threshold -38]
+                     [--style plain|captions|studio] [--music off|soul|talk|scenic] [--voice keep|studio]
+                     [--no-sfx] [--camera auto|fixed] [--trim] [--script-captions]
+                     [--pace gentle|balanced|tight|spoken] [--threshold=-38]
                      [--mode speech|montage|manual] [--target seconds]
                      [--plan options.json] [--out directory] [--serial]
                      [--agents team|solo] [--brief "..."]
@@ -35,6 +41,14 @@ async function main() {
   } = parseArgs({
     allowPositionals: true,
     options: {
+      aspect: string,
+      style: string,
+      music: string,
+      voice: string,
+      camera: string,
+      'no-sfx': bool,
+      trim: bool,
+      'script-captions': bool,
       root: string,
       resume: string,
       asset: string,
@@ -69,6 +83,61 @@ async function main() {
     console.log(help)
     return
   }
+  if (command === 'montage' || (command === 'studio' && rest.length)) {
+    if (!file || !rest.length) throw Error('Choose at least two videos in story order')
+    const unknown = Object.keys(v).filter(
+      (k) =>
+        !['root', 'out', 'target', 'aspect', 'music', ...(command === 'studio' ? ['port'] : [])].includes(k)
+    )
+    if (unknown.length) throw Error('Unsupported montage flag --' + unknown[0])
+    const { montageSource } = await import('../lib/montage.js')
+    const root = resolve(v.out || '.cocut')
+    const initial = montageSource([file, ...rest], {
+      target: v.target == null ? undefined : Number(v.target),
+      music: v.music,
+      aspect: v.aspect,
+    })
+    const app = await studio({
+      root,
+      mediaRoot: v.root || process.cwd(),
+      initial,
+      port: Number(v.port || 0),
+      producer: command === 'studio',
+    })
+    process.once('SIGINT', app.close)
+    process.once('SIGTERM', app.close)
+    const job = app.active
+    if (command === 'studio') {
+      console.log(
+        '可剪 Cocut Studio  ' + app.url + '\nProject  ' + job.id + '\nOutput  ' + root + '\nCtrl+C to stop'
+      )
+      job.done.then(() => {
+        if (job.error) console.error(job.error)
+      })
+      return
+    }
+    try {
+      await job.done
+      if (job.error) throw Error(job.error)
+      console.log(
+        JSON.stringify(
+          {
+            project: job.id,
+            mp4: join(job.dir, 'v1', 'cut.mp4'),
+            frames: job.p.edit.frames,
+            duration: job.p.edit.duration,
+            shots: job.p.edit.spans.length,
+          },
+          null,
+          2
+        )
+      )
+    } finally {
+      app.close()
+    }
+    return
+  }
+  if (v.aspect) throw Error('--aspect requires multiple videos')
   if (rest.length) throw Error('Too many arguments')
   if (['asset', 'selected', 'hook'].includes(command)) {
     const { producer } = await import('../lib/producer.js')
@@ -152,8 +221,23 @@ async function main() {
     if (!file || (!v.asr && !v.srt)) throw Error('--script requires a video with --srt or --asr')
     source.script = await subtitleFile(v.script)
   }
+  if (v['script-captions'] && !source.script)
+    throw Error('--script-captions requires --script and timed speech')
+  source.scriptCaptions = v['script-captions']
   const options = { ...source.options, ...(v.plan ? JSON.parse(await readFile(v.plan, 'utf8')) : {}) }
-  for (const key of ['mode', 'pace', 'dedupe', 'burn', 'target'])
+  if (v['no-sfx']) options.sfx = false
+  for (const key of [
+    'style',
+    'music',
+    'voice',
+    'camera',
+    'trim',
+    'mode',
+    'pace',
+    'dedupe',
+    'burn',
+    'target',
+  ])
     if (v[key] != null) options[key] = key === 'target' ? Number(v[key]) : v[key]
   if (options.mode === 'montage' && source.demo) {
     source.subtitle = ''
@@ -167,7 +251,13 @@ async function main() {
   const root = resolve(v.out || '.cocut')
   await mkdir(root, { recursive: true })
   if (command === 'studio') {
-    source.extras = source.demo && !v.agents && !v.plan && (!options.mode || options.mode === 'speech')
+    source.extras =
+      source.demo &&
+      !v.agents &&
+      !v.plan &&
+      !v.style &&
+      !v.music &&
+      (!options.mode || options.mode === 'speech')
     const app = await studio({
       root,
       resume: v.resume,
@@ -186,7 +276,9 @@ async function main() {
     process.once('SIGTERM', app.close)
     return
   }
-  const dir = await mkdtemp(join(root, 'edit-'))
+  const project = randomUUID(),
+    dir = join(root, project)
+  await mkdir(dir)
   const controller = new AbortController()
   process.once('SIGINT', () => controller.abort())
   const p = await createProject({
@@ -203,6 +295,7 @@ async function main() {
   console.log(
     JSON.stringify(
       {
+        project,
         mp4: join(result.dir, 'cut.mp4'),
         duration: p.edit.duration,
         frames: p.edit.frames,

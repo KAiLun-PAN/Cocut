@@ -1,8 +1,89 @@
+import { drawTitles } from './graphics.js'
 // Immediate draft playback uses the original media and the same frame map as
 // FFmpeg. A verified render switches back to one conventional MP4.
 export function monitor(video, bin) {
   const screen = document.getElementById('mixScreen'),
     mounted = new Map()
+  const letters = document.createElement('canvas')
+  letters.className = 'draftTitles'
+  screen.append(letters)
+  const ctx = letters.getContext('2d')
+  const bed = new Audio()
+  let soundtrack = '',
+    worker,
+    waiting
+  function playScore() {
+    if (!bed.src || !edit) return
+    const time = Math.max(0, current)
+    if (Math.abs(bed.currentTime - time) > (video.paused ? 0.008 : 0.085)) bed.currentTime = time
+    bed.muted = video.muted
+    bed.volume = edit.ambience
+      ? 1
+      : edit.storyboard?.music === 'scenic' && edit.storyboard?.voice !== 'studio'
+        ? 0.86
+        : 1
+    if (video.paused) {
+      if (!bed.paused) bed.pause()
+    } else if (bed.paused && !bed.ended) bed.play().catch(() => {})
+  }
+  function syncScore() {
+    const board = edit?.storyboard
+    const score =
+      board && (board.music !== 'off' || board.sounds.length)
+        ? {
+            duration: edit.frames / meta.fps,
+            music: board.music,
+            sounds: board.sounds,
+            ambient: !!edit.ambience,
+          }
+        : null
+    const key = JSON.stringify(score)
+    if (key === soundtrack) return
+    soundtrack = key
+    clearTimeout(waiting)
+    worker?.terminate()
+    worker = null
+    bed.pause()
+    if (bed.src) {
+      URL.revokeObjectURL(bed.src)
+      bed.removeAttribute('src')
+      bed.load()
+    }
+    if (!score) return
+    waiting = setTimeout(() => {
+      const w = (worker = new Worker(new URL('audio-worker.js', import.meta.url), { type: 'module' }))
+      w.onmessage = ({ data }) => {
+        if (worker !== w) return
+        bed.src = URL.createObjectURL(new Blob([data], { type: 'audio/wav' }))
+        bed.onloadedmetadata = playScore
+        w.terminate()
+        worker = null
+      }
+      w.postMessage(score)
+    }, 160)
+  }
+  function setTitles() {
+    const story = edit?.storyboard
+    letters.hidden = !story || (!story.scenes.length && story.style === 'plain')
+    if (!letters.hidden) {
+      const k = Math.min(1, 1280 / Math.max(meta.width, meta.height))
+      letters.width = Math.round(meta.width * k)
+      letters.height = Math.round(meta.height * k)
+      paintAt(current)
+    }
+  }
+  function paintAt(t) {
+    if (letters.hidden) return
+    ctx.clearRect(0, 0, letters.width, letters.height)
+    drawTitles(ctx, t, letters.width, letters.height, edit)
+  }
+  function reviseTitles(next) {
+    if (!edit) return
+    edit = next
+    lastFrame = -1
+    setTitles()
+    syncScore()
+  }
   let edit,
     meta,
     current = 0,
@@ -19,6 +100,9 @@ export function monitor(video, bin) {
     }
     mounted.clear()
   }
+  function resetZoom() {
+    for (const k of ['width', 'height', 'transform', 'transformOrigin', 'clipPath']) video.style[k] = ''
+  }
   function syncBox() {
     if (!meta) return
     const scale = Math.min(
@@ -27,12 +111,35 @@ export function monitor(video, bin) {
     )
     screen.style.width = meta.width * scale + 'px'
     screen.style.height = meta.height * scale + 'px'
+    if (edit && +video.dataset.zoom > 1) {
+      video.style.width = screen.style.width
+      video.style.height = screen.style.height
+    }
   }
   new ResizeObserver(syncBox).observe(screen.parentNode)
   function place(time) {
     const index = Math.floor(time * meta.fps + 0.00001)
     if (lastFrame === index && !video.paused && !video.seeking) return
     lastFrame = index
+    paintAt(time)
+    playScore()
+    const lens = edit.storyboard?.shots?.find((s) => index >= s.at && index < s.at + s.frames)
+    const zoom = lens?.zoom ?? 1
+    if (video.dataset.zoom !== String(zoom)) {
+      video.dataset.zoom = String(zoom)
+      if (zoom === 1) resetZoom()
+      else {
+        const inset = (1 - 1 / zoom) * 100
+        Object.assign(video.style, {
+          width: screen.style.width,
+          height: screen.style.height,
+          transformOrigin: '50% 40%',
+          transform: 'scale(' + zoom + ')',
+          clipPath:
+            'inset(' + inset * 0.4 + '% ' + inset * 0.5 + '% ' + inset * 0.6 + '% ' + inset * 0.5 + '%)',
+        })
+      }
+    }
     const active = new Set()
     for (const clip of edit.layers || []) {
       if (index < clip.at || index >= clip.at + clip.frames) continue
@@ -133,11 +240,15 @@ export function monitor(video, bin) {
     pending = null
     lastFrame = -1
     edit = timeline
+    resetZoom()
+    delete video.dataset.zoom
     span = null
     meta = metadata
     notify = listener
     screen.hidden = !edit
     video.volume = 1
+    setTitles()
+    syncScore()
     if (edit) syncBox()
   }
   video.addEventListener('play', () => {
@@ -145,10 +256,14 @@ export function monitor(video, bin) {
     tick()
   })
   video.addEventListener('pause', () => {
+    bed.pause()
     for (const n of mounted.values()) n.pause?.()
   })
   video.addEventListener('volumechange', () => {
-    if (edit) place(current)
+    if (edit) {
+      lastFrame = -1
+      place(current)
+    }
   })
   video.addEventListener('ended', () => {
     if (!edit || !span) return
@@ -161,5 +276,11 @@ export function monitor(video, bin) {
   video.addEventListener('seeked', () => {
     if (edit) tick()
   })
-  return { start, seek, time: () => (edit ? current : video.currentTime || 0), active: () => !!edit }
+  return {
+    reviseTitles,
+    start,
+    seek,
+    time: () => (edit ? current : video.currentTime || 0),
+    active: () => !!edit,
+  }
 }

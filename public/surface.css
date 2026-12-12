@@ -572,9 +572,9 @@ body.editView.silentSource:not(.showtime) {
 }
 body.editView:not(.showtime) #tracks,
 body.editView:not(.showtime) .labels {
-  grid-template-rows: 22px var(--v3-row) var(--v2-row) var(--title-row) minmax(29px, 1.85fr) var(
-      --main-audio
-    ) var(--a2-row) var(--a3-row);
+  grid-template-rows:
+    22px var(--v3-row) var(--v2-row) var(--title-row) minmax(29px, 1.85fr) var(--main-audio)
+    var(--a2-row) var(--a3-row);
   gap: 0;
 }
 body.editView:not(.showtime) .labels .cutOnly {

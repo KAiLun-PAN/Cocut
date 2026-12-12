@@ -48,8 +48,18 @@ export function sequence(edit, analysis) {
         op: 'fade',
         from: at,
         to: at + to - from,
-        inSamples: 288,
-        outSamples: 384,
+        inSamples:
+          edit.ambience && index === 0
+            ? Math.min(11520, Math.floor((((to - from) * 48000) / meta.fps) * 0.28))
+            : 288,
+        outSamples:
+          edit.ambience && index === clips.length - 1
+            ? Math.min(
+                29280,
+                Math.floor((((to - from + (edit.ambience[index] || 0)) * 48000) / meta.fps) * 0.3)
+              )
+            : 384,
+        ...(edit.ambience?.[index] ? { prelap: edit.ambience[index] } : {}),
         rate: 48000,
       })
     parts.push(part)
@@ -57,6 +67,12 @@ export function sequence(edit, analysis) {
   parts.sort((a, b) => a.from - b.from)
   const layers = (edit.layers || []).map((layer) => ({ ...layer, seq: record({ op: 'place', layer }) }))
   const captions = edit.captions.map((cue) => ({ ...cue, seq: record({ op: 'caption', cue }) }))
+  if (edit.storyboard) {
+    const { scenes, shots, ...mix } = edit.storyboard
+    record({ op: 'mix', mix })
+    for (const scene of scenes) record({ op: 'graphic', scene })
+    for (const shot of shots || []) record({ op: 'reframe', shot })
+  }
   return {
     schema: 1,
     frames,
@@ -109,10 +125,19 @@ export function assemble(sequence) {
   )
     throw Error('Inconsistent edit length')
   const layers = actions.filter((a) => a.op === 'place').map((a) => a.layer)
+  const mix = actions.find((a) => a.op === 'mix')?.mix
+  const board = mix
+    ? {
+        ...mix,
+        scenes: actions.filter((a) => a.op === 'graphic').map((a) => a.scene),
+        shots: actions.filter((a) => a.op === 'reframe').map((a) => a.shot),
+      }
+    : null
   return {
     spans,
     frames: at,
     captions: actions.filter((a) => a.op === 'caption').map((a) => a.cue),
     ...(layers.length ? { layers } : {}),
+    ...(board ? { storyboard: board } : {}),
   }
 }

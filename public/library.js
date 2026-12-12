@@ -132,6 +132,7 @@ export function assetBin({ get, api, q, seek, clock, toast, onSelect, onAdd, onD
     bin.replaceChildren()
     const list = all()
     $('assetCount').textContent = String(list.length)
+    $('buildMontage').hidden = list.filter((t) => t.status === 'ready' && t.kind === 'video').length < 2
     for (const item of list) {
       const card = el(bin, 'div', 'assetCard ' + item.origin)
       card.dataset.asset = item.id
@@ -147,13 +148,15 @@ export function assetBin({ get, api, q, seek, clock, toast, onSelect, onAdd, onD
       }
       const tag = item.main
         ? '主片'
-        : item.origin === 'generated'
-          ? '代码'
-          : item.kind === 'audio'
-            ? '音频'
-            : item.kind === 'image'
-              ? '图片'
-              : '视频'
+        : item.origin === 'take'
+          ? '选段'
+          : item.origin === 'generated'
+            ? '代码'
+            : item.kind === 'audio'
+              ? '音频'
+              : item.kind === 'image'
+                ? '图片'
+                : '视频'
       el(button, 'span', 'assetType', tag + (item.revision > 1 ? ' v' + item.revision : ''))
       if (item.status !== 'ready') {
         const text =

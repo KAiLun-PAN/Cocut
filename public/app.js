@@ -1,3 +1,4 @@
+import { storyboard } from './storyboard.js'
 import { captionsFor, combineDraft } from './changes.js'
 import { installContext } from './context.js'
 import { assetBin } from './library.js'
@@ -142,7 +143,11 @@ function summary() {
     story: a.retakes.length + ' 处重录候选',
     captions: (e?.captions.length ?? a.cues.length) + ' 句字幕',
     picture: (e?.layers || []).filter((l) => l.track[0] === 'v').length + ' 处叠加',
-    music: (e?.layers || []).filter((l) => l.track[0] === 'a').length + ' 段配音轨',
+    graphics: (e?.storyboard?.scenes.length || 0) + ' 处动效',
+    music:
+      e?.storyboard && (e.storyboard.music !== 'off' || e.storyboard.sounds.length)
+        ? (e.storyboard.music === 'off' ? '' : '配乐 · ') + e.storyboard.sounds.length + ' 处音效'
+        : (e?.layers || []).filter((l) => l.track[0] === 'a').length + ' 段配音轨',
     master: e ? e.spans.length + ' 段 · 已校验' : '等待确认',
   }
   for (const m of $('crew').children) {
@@ -257,8 +262,10 @@ function draw() {
       if (!r.blocked) block('marks', 'mark remove', r.start, r.end - r.start, d, '删').title = r.reason
   } else
     spans.forEach((s, i) => {
-      block('marks', 'mark', s.output, s.duration, d, '↳ ' + clock(s.start)).title =
-        '原片 ' + clock(s.start) + ' – ' + clock(s.end)
+      const shot = a.reel?.shots.find((t) => s.from >= t.pos && s.to <= t.pos + t.count)
+      const start = shot ? (s.from - shot.pos + shot.first) / a.meta.fps : s.start
+      block('marks', 'mark', s.output, s.duration, d, shot ? shot.name : '↳ ' + clock(s.start)).title =
+        (shot?.name || '原片') + '  ' + clock(start) + ' – ' + clock(start + s.duration)
     })
   for (const c of variant() || []) block('subs', 'sub', c.start, c.end - c.start, d, c.text).title = c.text
   if (!variant()?.length) add($('subs'), 'span', 'silent', '无字幕')
@@ -297,7 +304,12 @@ function sync() {
   $('needle').style.left = Math.min(99.98, (t / (d || 1)) * 100) + '%'
   const cue = variant()?.find((c) => c.start <= t && t < c.end)
   $('caption').textContent =
-    (view === 'source' || viewer.active() || !state.published?.burn) && cue ? cue.text : ''
+    (view === 'source' ||
+      (!['studio', 'captions'].includes(output()?.storyboard?.style) &&
+        (viewer.active() || !state.published?.burn))) &&
+    cue
+      ? cue.text
+      : ''
 }
 function display(mode, time = 0, keepPreview = false) {
   if (!keepPreview) bin.hide()
@@ -414,7 +426,19 @@ function prefs() {
   for (const k of ['dedupe', 'burn']) $(k).checked = !!opt[k]
   $('duration').hidden = opt.mode !== 'montage'
   $('pacing').hidden = ['manual', 'montage'].includes(opt.mode)
-  $('scriptFixLabel').hidden = !state.analysis?.guidance?.score
+  $('scriptFixLabel').hidden = !state.analysis?.guidance?.score || !!state.analysis.guidance.scriptCaptions
+  $('edgeLabel').hidden = $('pacing').hidden || !state.analysis?.cues.length
+  $('trim').checked = !!opt.trim
+  $('trim').disabled = !!opt.primary
+  const look = opt.style ?? (opt.art?.length ? 'studio' : 'plain')
+  $('look').value = look
+  $('music').value = opt.music ?? ''
+  $('voice').value = opt.voice ?? ''
+  $('burnLabel').hidden = look !== 'plain'
+  $('fxLabel').hidden = look !== 'studio'
+  $('cameraRow').hidden = look !== 'studio'
+  $('camera').value = opt.camera || 'auto'
+  $('sfx').checked = opt.sfx !== false
   $('scriptCorrections').checked = opt.scriptCorrections !== false
   $('mode').disabled =
     $('pace').disabled =
@@ -470,6 +494,91 @@ function decisions() {
     }
   }
 }
+const artNames = {
+  '': '自动',
+  speaker: '仅字幕',
+  label: '标题条',
+  metric: '数字',
+  chapter: '章节',
+  question: '提问',
+  quote: '引语',
+  compare: '对照',
+  steps: '分项',
+  punch: '收尾',
+  checklist: '核对清单',
+  flow: '流程图',
+  duo: '分工',
+  switch: '开关',
+  stamp: '批注',
+}
+for (const [key, name] of Object.entries(artNames)) add($('artKind'), 'option', '', name).value = key
+let editingCue
+function artForm() {
+  const kind = $('artKind').value
+  for (const id of ['artTitleRow', 'artKeyRow', 'artHoldRow', 'artTimeRow'])
+    $(id).hidden = !kind || kind === 'speaker'
+  $('artLinesRow').hidden = ![
+    'chapter',
+    'steps',
+    'compare',
+    'flow',
+    'duo',
+    'switch',
+    'stamp',
+    'checklist',
+  ].includes(kind)
+  $('artLines').placeholder =
+    {
+      stamp: '第一行划掉，第二行写批注',
+      duo: '每行一组，如「拍摄：全景和细节」',
+      switch: '开关上方的短标题',
+    }[kind] || '每行一项，最多 3 行'
+}
+$('artKind').onchange = artForm
+function editArt(cue) {
+  const item = opt.art?.find((x) => x.cue === cue.id)
+  editingCue = cue.id
+  $('artSource').textContent = opt.edits?.[cue.id] ?? cue.text
+  $('artKind').value = item?.kind || ''
+  $('artTitle').value = item?.title || ''
+  $('artLines').value = item?.lines?.join('\n') || ''
+  $('artKey').value = item?.highlight || ''
+  $('artHold').value = item?.hold ?? ''
+  $('artTime').value = item?.seconds ?? ''
+  artForm()
+  $('artDialog').showModal()
+}
+$('artForm').onsubmit = async (e) => {
+  e.preventDefault()
+  const kind = $('artKind').value,
+    title = $('artTitle').value.trim(),
+    highlight = $('artKey').value.trim()
+  const lines = $('artLines')
+    .value.trim()
+    .split('\n')
+    .map((x) => x.trim())
+    .filter(Boolean)
+  const list = (opt.art || []).filter((x) => x.cue !== editingCue)
+  if (kind) {
+    const entry = { kind, cue: editingCue }
+    if (kind !== 'speaker') {
+      if (title) entry.title = title
+      if ($('artHold').value) entry.hold = +$('artHold').value
+      if ($('artTime').value) entry.seconds = +$('artTime').value
+      if (highlight) entry.highlight = highlight
+      if (lines.length && !$('artLinesRow').hidden) entry.lines = lines
+    }
+    list.push(entry)
+  }
+  const next = { ...opt, art: list }
+  if (!list.length) delete next.art
+  if (await revise(next)) {
+    $('artDialog').close()
+    const current = draft.captions.find((c) => c.id === editingCue)
+    if (current) seek('cut', Math.min(current.end - 0.01, current.start + 0.48))
+    document.querySelector('[data-cue="' + editingCue + '"]')?.scrollIntoView({ block: 'nearest' })
+  }
+}
 function captions() {
   $('textList').replaceChildren()
   if (!state.analysis?.cues.length) add($('textList'), 'p', '', '可在导入视频时附上 SRT 字幕。')
@@ -478,6 +587,14 @@ function captions() {
     const row = add($('textList'), 'div', 'cue' + (visible.has(cue.id) ? '' : ' deleted'))
     row.dataset.cue = cue.id
     add(row, 'button', '', clock(cue.start)).onclick = () => seek('source', cue.start)
+    if (state.analysis.guidance?.uncertain?.includes(cue.id)) add(row, 'small', 'listenAgain', '建议复听')
+    if (visible.has(cue.id) && draft?.storyboard?.style === 'studio') {
+      const dir = draft.storyboard.scenes.find((m) => m.cue === cue.id)
+      const change = add(row, 'button', 'cueArt', artNames[dir?.kind || 'speaker'])
+      change.title = '字幕动效'
+      change.setAttribute('aria-label', '第 ' + cue.id + ' 句字幕动效')
+      change.onclick = () => editArt(cue)
+    }
     const field = add(row, 'textarea', '')
     field.rows = 2
     field.maxLength = 1000
@@ -497,7 +614,12 @@ function captions() {
       }
       opt.edits ??= {}
       opt.edits[cue.id] = field.value.replace(/\s+/g, ' ')
+      const card = opt.art?.find((c) => c.cue === cue.id)
+      if (card?.highlight && !field.value.includes(card.highlight) && !card.title?.includes(card.highlight))
+        delete card.highlight
       draft = { ...draft, captions: captionsFor(state.analysis, draft.spans, opt) }
+      draft.storyboard = storyboard(draft, opt, state.analysis.meta)
+      viewer.reviseTitles(draft)
       row.classList.toggle('deleted', !draft.captions.some((c) => c.id === cue.id))
       markDirty()
       if (!viewer.active() || view !== 'cut') {
@@ -527,9 +649,17 @@ async function revise(next) {
     return false
   }
 }
-for (const k of ['pace', 'mode', 'target', 'dedupe', 'burn', 'scriptCorrections'])
+for (const id of ['look', 'music', 'voice', 'camera'])
+  $(id).onchange = () => {
+    const next = { ...opt },
+      k = id === 'look' ? 'style' : id
+    if ($(id).value) next[k] = $(id).value
+    else delete next[k]
+    revise(next)
+  }
+for (const k of ['trim', 'sfx', 'pace', 'mode', 'target', 'dedupe', 'burn', 'scriptCorrections'])
   $(k).onchange = () => {
-    const value = ['dedupe', 'burn', 'scriptCorrections'].includes(k)
+    const value = ['trim', 'sfx', 'dedupe', 'burn', 'scriptCorrections'].includes(k)
       ? $(k).checked
       : k === 'target'
         ? Number($(k).value)
@@ -810,6 +940,7 @@ $('download').onclick = () => {
     ['actions.json', '时间线操作  /  JSON'],
     ['events.json', '执行日志  /  JSON'],
     ['verification.json', '音画校验  /  JSON'],
+    ...(state.edit.storyboard ? [['storyboard.json', '动效与配乐  /  JSON']] : []),
   ]) {
     if (path === 'captions.srt' && !state.edit.captions.length) continue
     const a = add($('links'), 'a', '', title)
@@ -819,6 +950,118 @@ $('download').onclick = () => {
   }
   $('exports').showModal()
 }
+$('buildMontage').onclick = () => {
+  if (dirty) return toast('请先应用当前修改，再组接新项目')
+  if (state.status === 'working' || !state.analysis) return toast('请等当前项目完成')
+  stop()
+  video.pause()
+  bin.hide()
+  const items = bin.all().filter((t) => t.status === 'ready' && t.kind === 'video')
+  const list = $('takeList'),
+    form = $('montageForm'),
+    dialog = $('montageDialog')
+  const rows = items.map((item) => ({
+    item,
+    checked: !(item.main && (state.demo || state.analysis.reel) && items.length > 2),
+  }))
+  const project = state.id,
+    submit = form.querySelector('[type=submit]')
+  function count() {
+    const chosen = rows.filter((r) => r.checked)
+    const duration = chosen.reduce((n, r) => n + r.item.duration, 0)
+    const tooMany = chosen.length > 24
+    const tooShort = chosen.some((r) => r.item.duration < 0.5)
+    const minimum = chosen.reduce((n, r) => n + Math.min(0.8, r.item.duration), 0)
+    const limit = Number($('reelSeconds').value) + 0.001 < minimum
+    $('reelInfo').textContent = tooMany
+      ? '单次最多 24 条'
+      : tooShort
+        ? '所选视频需要每条至少半秒'
+        : chosen.length < 2
+          ? '请至少选择 2 条视频'
+          : limit
+            ? '目标秒数过短，请为每条留出 0.8 秒'
+            : chosen.length + ' 条视频 · 可用 ' + duration.toFixed(1) + ' 秒 · 画幅不一致时居中裁切'
+    submit.disabled = tooMany || tooShort || chosen.length < 2 || limit
+  }
+  function drawList() {
+    list.replaceChildren()
+    rows.forEach((row, i) => {
+      const { item } = row
+      const line = add(list, 'div', 'takeRow')
+      const label = add(line, 'label', '')
+      const box = add(label, 'input', '')
+      box.type = 'checkbox'
+      box.checked = row.checked
+      box.onchange = () => {
+        row.checked = box.checked
+        count()
+      }
+      add(label, 'img', '').src = bin.poster(item)
+      add(label, 'span', '', item.name).title = item.name
+      add(line, 'small', '', compact(item.duration))
+      for (const [delta, text] of [
+        [-1, '↑'],
+        [1, '↓'],
+      ]) {
+        const button = add(line, 'button', 'plain', text)
+        button.type = 'button'
+        button.setAttribute('aria-label', (delta < 0 ? '上移 ' : '下移 ') + item.name)
+        button.disabled = !rows[i + delta]
+        button.onclick = () => {
+          rows.splice(i, 1)
+          rows.splice(i + delta, 0, row)
+          const previous = list.scrollTop
+          drawList()
+          list.scrollTop = previous
+          list.children[i + delta].scrollIntoView({ block: 'nearest' })
+        }
+      }
+    })
+    count()
+  }
+  $('reelSeconds').oninput = count
+  form.onsubmit = async (e) => {
+    e.preventDefault()
+    submit.disabled = true
+    try {
+      if (project !== state.id) throw Error('项目已切换，请重新选择')
+      const clips = rows
+        .filter((r) => r.checked)
+        .map(({ item }) => ({ asset: item.id, revision: item.revision }))
+      const { id } = await api(
+        'montage',
+        {
+          clips,
+          target: +$('reelSeconds').value,
+          aspect: $('reelAspect').value,
+          music: $('reelMusic').value,
+        },
+        project
+      )
+      dialog.close()
+      panel(false)
+      history.replaceState(null, '', '?project=' + project)
+      history.pushState(null, '', '?project=' + id)
+      pinned = clientId = id
+      await load(id)
+    } catch (err) {
+      $('reelInfo').textContent = err.message
+      submit.disabled = false
+    }
+  }
+  drawList()
+  dialog.showModal()
+}
+window.addEventListener('popstate', () => {
+  pinned = new URLSearchParams(location.search).get('project')
+  if (dirty) {
+    history.pushState(null, '', '?project=' + clientId)
+    pinned = clientId
+    return toast('请先应用当前修改，再切换项目')
+  }
+  load(pinned)
+})
 $('import').onclick = () => {
   stop()
   video.pause()
@@ -837,6 +1080,13 @@ $('demo').onclick = async () => {
     toast(e.message)
   }
 }
+$('importMode').onchange = () => {
+  $('noiseLabel').hidden = ['manual', 'montage'].includes($('importMode').value)
+}
+$('guide').onchange = () => {
+  $('guideLines').hidden = !$('guide').files[0]
+  if ($('guideLines').hidden) $('scriptCaptions').checked = false
+}
 $('uploadForm').onsubmit = async (e) => {
   e.preventDefault()
   const submit = e.target.querySelector('[type=submit]')
@@ -852,6 +1102,8 @@ $('uploadForm').onsubmit = async (e) => {
     if (srt && $('asr').checked) throw Error('SRT 和自动转写请选择其一')
     if ((srt || $('asr').checked) && $('importMode').value === 'montage')
       throw Error('画面集锦适合无对白素材，请切到口播精剪')
+    const present = $('importMode').value === 'present'
+    if (present && !(srt || $('asr').checked)) throw Error('口播成片需要 SRT 或本地语音转写')
     $('uploadMsg').textContent = '正在读取本地文件…'
     const response = await fetch('upload?name=' + encodeURIComponent(file.name), {
       method: 'POST',
@@ -864,12 +1116,15 @@ $('uploadForm').onsubmit = async (e) => {
       'start',
       {
         options: {
-          mode: $('importMode').value,
+          mode: present ? 'speech' : $('importMode').value,
+          ...(present ? { style: 'studio', pace: 'spoken', trim: true } : {}),
           dedupe: $('removeRetakes').checked,
           burn: !!srt || $('asr').checked,
         },
         subtitle: srt ? await srt.text() : '',
         script: guide ? await guide.text() : '',
+        scriptCaptions: !!guide && $('scriptCaptions').checked,
+        threshold: +$('noiseFloor').value,
         asr: $('asr').checked,
       },
       result.id
@@ -879,6 +1134,8 @@ $('uploadForm').onsubmit = async (e) => {
     $('upload').close()
     $('uploadMsg').textContent = ''
     e.target.reset()
+    $('guideLines').hidden = true
+    $('noiseLabel').hidden = false
     panel(false)
     load(clientId)
   } catch (e) {
@@ -892,7 +1149,7 @@ function refresh() {
     a = state.analysis
   document
     .querySelectorAll(
-      '.prefs input,.prefs select,#versions,#apply,#replay,#source,#cutView,#download,#import,#demo'
+      '.prefs input,.prefs select,#versions,#apply,#replay,#source,#cutView,#download,#import,#demo,#buildMontage'
     )
     .forEach((el) => (el.disabled = working))
   $('versions').replaceChildren()
@@ -1015,7 +1272,7 @@ channel.onmessage = (msg) => {
     events.push(event)
     note(event, true)
     if (event.action === 'asset') editor.deliver([event.layer])
-    if (event.action === 'render') $('hint').textContent = event.label
+    if (['render', 'start', 'select'].includes(event.action)) $('hint').textContent = event.label
   }
 }
 channel.onopen = () => {

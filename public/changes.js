@@ -38,6 +38,12 @@ const conflictNames = {
   mode: '剪辑方式',
   target: '成片时长',
   pace: '节奏',
+  style: '画面包装',
+  voice: '原声处理',
+  music: '配乐',
+  sfx: '音效',
+  camera: '近景',
+  trim: '首尾裁剪',
   cuts: '手动剪点',
   dedupe: '重录处理',
   restore: '恢复片段',
@@ -58,7 +64,7 @@ export function combineDraft(base = {}, mine = {}, other = {}, prefer = 'mine') 
   const result = {}
   const all = (...sets) => new Set(sets.flatMap((value) => Object.keys(value || {})))
   for (const key of all(base, mine, other)) {
-    if (key === 'layers' || key === 'edits') continue
+    if (key === 'layers' || key === 'edits' || key === 'art') continue
     const value = resolve(conflictNames[key] || key, base[key], mine[key], other[key])
     if (value !== undefined) result[key] = value
   }
@@ -68,6 +74,13 @@ export function combineDraft(base = {}, mine = {}, other = {}, prefer = 'mine') 
     if (v !== undefined) edits[id] = v
   }
   if (Object.keys(edits).length) result.edits = edits
+  const artRows = [base, mine, other].map((o) => new Map((o.art || []).map((a) => [a.cue, a])))
+  const art = []
+  for (const id of new Set(artRows.flatMap((r) => [...r.keys()]))) {
+    const value = resolve('第 ' + id + ' 句动效', ...artRows.map((r) => r.get(id)))
+    if (value) art.push(value)
+  }
+  if (art.length) result.art = art
   const rows = [base, mine, other].map((o) => new Map((o.layers || []).map((c) => [c.id, c])))
   const layers = []
   for (const id of new Set(rows.flatMap((r) => [...r.keys()]))) {

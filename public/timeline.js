@@ -56,6 +56,11 @@ export function timeline({
     })) || []
   const clips = () => [...main(draft()), ...(draft()?.layers || [])]
   const active = () => clips().find((c) => c.id === selected)
+  function take(c) {
+    return c?.track === 'v1'
+      ? get().analysis?.reel?.shots.find((t) => t.pos <= c.from && c.to <= t.pos + t.count)
+      : undefined
+  }
   const enabled = () =>
     !!draft() && get().status !== 'working' && !document.body.classList.contains('showtime')
   const seconds = (f) => +(f / fps()).toFixed(3)
@@ -99,8 +104,18 @@ export function timeline({
   function select(c, show = true) {
     selected = c?.id ?? null
     bin.hide()
+    const shot = take(c)
     bin.choose(
-      c ? { asset: c.asset, clip: c.id, track: c.track, at: c.at, frames: c.frames, from: c.from } : null
+      c
+        ? {
+            asset: shot?.asset || c.asset,
+            clip: c.id,
+            track: c.track,
+            at: c.at,
+            frames: c.frames,
+            from: c.from - (shot?.pos || 0),
+          }
+        : null
     )
     highlight()
     inspect()
@@ -274,14 +289,16 @@ export function timeline({
     const box = $('inspector')
     box.replaceChildren()
     const c = active()
-    item = item || bin.getItem(c?.asset || get().selection?.asset, c?.revision)
+    const shot = take(c)
+    item = item || bin.getItem(shot?.asset || c?.asset || get().selection?.asset, c?.revision)
     if (!item) {
       put(box, 'p', '', '点选素材查看预览。将素材拖到下方空轨，或选中片段后拖动两端进行裁剪。')
       if (options()?.primary) {
         const reset = put(box, 'button', '', '回到自动剪点')
         reset.onclick = safe(() => {
           const opt = copy(options())
-          delete opt.primary
+          if (get().analysis?.reel) opt.primary = copy(get().analysis.reel.primary)
+          else delete opt.primary
           return apply(opt, null)
         })
       }
@@ -352,7 +369,17 @@ export function timeline({
       })
     }
     const primary = c.track === 'v1',
-      limit = lengthOf(item, fps())
+      limit = shot ? shot.pos + shot.count : lengthOf(item, fps())
+    if (shot)
+      put(
+        box,
+        'p',
+        '',
+        '原视频 ' +
+          clock((shot.first + c.from - shot.pos) / fps()) +
+          ' – ' +
+          clock((shot.first + c.to - shot.pos) / fps())
+      )
     if (!primary) {
       selectField(
         '目标轨道',
@@ -377,9 +404,9 @@ export function timeline({
       field('位置 / 秒', seconds(c.at), (t) => replace(c, { ...c, at: Math.round(t * fps()) }, t))
     }
     if (item.kind !== 'image')
-      field('素材入点 / 秒', seconds(c.from), (t) => {
-        const from = Math.round(t * fps())
-        if (from + c.frames > limit) throw Error('入点超出素材范围')
+      field('素材入点 / 秒', seconds(c.from - (shot?.pos || 0)), (t) => {
+        const from = Math.round(t * fps()) + (shot?.pos || 0)
+        if (t < 0 || from + c.frames > limit) throw Error('入点超出素材范围')
         return replace(c, { ...c, from, ...(primary ? { to: from + c.frames } : {}) })
       })
     field('时长 / 秒', seconds(c.frames), (t) => {
@@ -449,7 +476,8 @@ export function timeline({
       scale = total / rect.width
     const what = e.target.dataset.side || 'move'
     const primary = c.track === 'v1',
-      limit = lengthOf(bin.getItem(c.asset, c.revision), fps())
+      shot = take(c),
+      limit = shot ? shot.pos + shot.count : lengthOf(bin.getItem(c.asset, c.revision), fps())
     const anchors = targets(),
       box = node.getBoundingClientRect()
     let delta = 0,
@@ -472,6 +500,7 @@ export function timeline({
         const snapped = snap(target + raw, anchors, Math.min(10, scale * 7))
         raw = snapped - target
       }
+      if (shot && what === 'left') raw = Math.max(raw, shot.pos - c.from)
       next = adjustClip(c, what, raw, total, limit)
       if (!primary && what === 'move') {
         const lane = document.elementFromPoint(x, y)?.closest('.extra')?.id
@@ -543,7 +572,10 @@ export function timeline({
     node.dataset.clip = c.id
     node.classList.toggle('selected', selected === c.id)
     node.title =
-      (bin.getItem(c.asset)?.name || '素材') + ' · ' + clock(c.at / fps()) + '  /  拖动调整，拖两端裁剪'
+      (take(c)?.name || bin.getItem(c.asset)?.name || '素材') +
+      ' · ' +
+      clock(c.at / fps()) +
+      '  /  拖动调整，拖两端裁剪'
     node.tabIndex = 0
     node.setAttribute('role', 'button')
     node.setAttribute('aria-label', node.title)

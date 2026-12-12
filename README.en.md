@@ -18,22 +18,28 @@ npx -y github:KAiLun-PAN/Cocut studio
 npm install -g github:KAiLun-PAN/Cocut
 cocut demo
 cocut cut talk.mp4 --srt talk.srt --dedupe --burn
-cocut cut talk.mp4 --asr --script prompt.txt --pace gentle
+cocut cut talk.mp4 --asr --script reviewed.txt --script-captions --style studio --pace spoken --trim
+cocut montage wide.mp4 detail.mov end.webm --target 16 --aspect landscape --music scenic
+cocut studio wide.mp4 detail.mov end.webm --target 16
 cocut cut travel.mp4 --mode montage --target 18
 ```
 
 Run `cocut --help` for options. Automatic transcription uses uv and faster-whisper. Set `COCUT_WHISPER` to an existing model folder for offline use. Plan-only workflows need no language model. Optional model mode uses a loopback chat completions endpoint. Review local files before sharing. Project JSON and XML can contain sensitive transcript excerpts or source paths.
 
+Use `--script-captions` only with a reviewed transcript, one phrase per line. The aligner uses word timings or interpolates inside SRT cues. It rejects weak matches and mismatched digits. Review suggested lines, names and negations. The `studio` style combines timed cards, punch-ins on portrait footage, speech processing, a generated score and sound effects. Set `--camera fixed --voice keep --no-sfx --music off` for titles alone. For highlighted captions choose `--style captions`. Install fonts for the language of your footage. Graphics and scores support up to 20 minutes of output.
+
+For a scenic edit use **组接** in the bin or give the CLI 2–24 videos in story order. Cocut selects a continuous window per file, normalizes frame rate and crop, and cuts to the chosen track. Check the centered crop and listen to the final MP4 for ambience transitions. Reopen with `cocut studio --resume <project-uuid>` using the same output directory.
+
 ## Shared editing
 
-The same MCP session can receive independent role patches concurrently. One coordinator validates locks, revision numbers, caption edges, and a source-to-output frame map. A verified export adds a new version. Use the [MCP guide](docs/mcp.md) or run `npm test` for an executable example. Multiple pointers visualize operations at a readable cadence. They do not count model calls or expose private reasoning.
+The same MCP session can receive independent role patches concurrently. One coordinator validates locks, revision numbers, caption edges, and a source-to-output frame map. A verified export adds a new version. Use the [MCP guide](docs/mcp.md) or run `npm test` for an executable example. The optional local model mode makes one request for `--agents solo` or three concurrent requests for `--agents team`. A fourth request can select emphasis from eligible caption IDs in `studio` style. Multiple pointers visualize operations at a readable cadence. They do not count model calls or expose private reasoning.
 
 ## Bin and timeline
 
 Use **可剪 Cocut → 新建剪辑** to choose the primary video. Drop other local video, image or audio files in the bin. Select a card to preview it, then drag it to V2 or V3 for pictures, A2 or A3 for audio. Trim handles, reorder linked picture and sound, split a clip, and edit captions. Press **应用修改** to save a verified version before closing. The menu contains saved versions. Browser imports are project copies, up to 4 GB per file.
 
-An agent can report work in progress in the bin and link a generated clip to its local code. Rebuilding the linked media refreshes the draft. A browser can reconcile a new agent proposal with unsaved edits. See the [studio walkthrough](docs/studio.md) and [six concurrent proposals](test/mcp.test.js).
+An agent can report work in progress in the bin and link a generated clip to its local code. Rebuilding the linked media refreshes the draft. A browser can reconcile a new agent proposal with unsaved edits. See the [studio walkthrough](docs/studio.md) and [seven concurrent proposals](test/mcp.test.js).
 
-There is one primary recording, with up to 64 extra placements across four non-overlapping lanes. Legacy XML exports timing, media references and tracks. Use MP4 for the final mix, framing and text. Inspect continuity and speech manually before delivery.
+There is one primary timeline, with up to 64 extra placements across four non-overlapping lanes. Legacy XML exports timing, media references and tracks. Use MP4 for the final mix, framing and text. Inspect continuity and speech manually before delivery.
 
 [中文文档](README.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE) · [Credits](NOTICE.md)

@@ -121,6 +121,7 @@
       <aside class="bin">
         <div class="bar">
           <b>素材库</b><span id="assetCount" hidden></span><span class="spacer"></span>
+          <button id="buildMontage" class="plain" title="选取多条视频，组接成一条新片" hidden>组接</button>
           <button id="addMedia" title="添加本机素材，可多选">
             <svg><use href="#plus" /></svg>导入
           </button>
@@ -348,6 +349,7 @@
             <option value="gentle">舒缓</option>
             <option value="balanced" selected>自然</option>
             <option value="tight">紧凑</option>
+            <option value="spoken">保留语气停顿</option>
           </select></label
         >
         <label id="duration" hidden
@@ -355,9 +357,96 @@
         /></label>
         <label>去除连续同句<input id="dedupe" type="checkbox" /></label>
         <label id="scriptFixLabel" hidden>提词稿校对<input id="scriptCorrections" type="checkbox" /></label>
-        <label>字幕压入画面<input id="burn" type="checkbox" /></label>
+        <label id="edgeLabel">按口播裁首尾<input id="trim" type="checkbox" /></label>
+        <label
+          >画面包装<select id="look">
+            <option value="plain">原画面</option>
+            <option value="captions">重点字幕</option>
+            <option value="studio">口播动效</option>
+          </select></label
+        >
+        <label id="burnLabel">字幕压入画面<input id="burn" type="checkbox" /></label>
+        <label
+          >配乐<select id="music">
+            <option value="">跟随画面</option>
+            <option value="off">无</option>
+            <option value="soul">轻律动</option>
+            <option value="talk">轻拍</option>
+            <option value="scenic">风景</option>
+          </select></label
+        >
+        <label id="cameraRow"
+          >镜头变化<select id="camera">
+            <option value="auto">自动切近景</option>
+            <option value="fixed">保留构图</option>
+          </select></label
+        >
+        <label id="fxLabel">动效声音<input id="sfx" type="checkbox" /></label>
+        <label
+          >原声处理<select id="voice">
+            <option value="">跟随画面</option>
+            <option value="keep">保留原声</option>
+            <option value="studio">人声增强</option>
+          </select></label
+        >
       </div>
       <div class="actions"><button data-close>完成</button></div>
+    </dialog>
+    <dialog id="artDialog">
+      <form id="artForm">
+        <h2>字幕动效</h2>
+        <p id="artSource"></p>
+        <label>版式<select id="artKind"></select></label>
+        <label id="artTitleRow"
+          >标题<input id="artTitle" maxlength="72" placeholder="使用字幕原文"
+        /></label>
+        <label id="artLinesRow"
+          >分项<textarea id="artLines" rows="3" placeholder="每行一项，最多 3 行"></textarea>
+        </label>
+        <label id="artHoldRow"
+          >覆盖句数<input id="artHold" type="number" min="1" max="6" step="1" placeholder="自动"
+        /></label>
+        <label id="artTimeRow"
+          >时长（秒）<input id="artTime" type="number" min=".45" max="8" step=".01" placeholder="跟随对白"
+        /></label>
+        <label id="artKeyRow"
+          >强调词<input id="artKey" maxlength="24" placeholder="从字幕或标题中选取"
+        /></label>
+        <div class="actions">
+          <button type="button" data-close>取消</button><button type="submit" class="primary">预览</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="montageDialog" aria-labelledby="montageHeading">
+      <form id="montageForm">
+        <h2 id="montageHeading">多段组接</h2>
+        <p>勾选视频并排列顺序。每条取一个镜头，另建可调整的项目。</p>
+        <div id="takeList"></div>
+        <label
+          >目标秒数<input type="number" id="reelSeconds" min="1" max="300" step=".1" required value="18"
+        /></label>
+        <label
+          >画幅<select id="reelAspect">
+            <option value="auto">跟随首条</option>
+            <option value="portrait">竖屏 9∶16</option>
+            <option value="landscape">横屏 16∶9</option>
+            <option value="square">方形 1∶1</option>
+          </select></label
+        >
+        <label
+          >配乐<select id="reelMusic">
+            <option value="scenic">风景 · 84 BPM</option>
+            <option value="soul">律动 · 96 BPM</option>
+            <option value="talk">轻快 · 96 BPM</option>
+            <option value="off">仅环境音</option>
+          </select></label
+        >
+        <small id="reelInfo" role="status"></small>
+        <div class="actions">
+          <button type="button" data-close>取消</button>
+          <button class="primary" type="submit">生成集锦</button>
+        </div>
+      </form>
     </dialog>
     <dialog id="upload">
       <form id="uploadForm">
@@ -366,15 +455,22 @@
         <label>视频<input id="file" type="file" accept=".mp4,.mov,.mkv,.m4v,.webm,.avi" required /></label>
         <label>字幕（可选）<input id="srt" type="file" accept=".srt" /></label>
         <label>提词稿（可选）<input id="guide" type="file" accept=".txt" /></label>
+        <label id="guideLines" hidden
+          >使用已校对的分行稿作字幕<input type="checkbox" id="scriptCaptions"
+        /></label>
         <label>识别重录口令并保留后一次<input type="checkbox" id="removeRetakes" /></label>
         <label id="asrLabel" hidden>本地语音转写（首次下载模型）<input type="checkbox" id="asr" /></label>
         <label
           >方式<select id="importMode">
             <option value="speech">口播精剪 · 缩短停顿</option>
+            <option value="present">口播成片 · 字幕、动效和配乐</option>
             <option value="montage">画面集锦 · 无对白素材</option>
             <option value="manual">手动选段 · 保留全部</option>
           </select></label
         >
+        <label id="noiseLabel"
+          >静音阈值（dBFS）<input type="number" id="noiseFloor" min="-85" max="-10" step="1" value="-38"
+        /></label>
         <p id="uploadMsg"></p>
         <div class="actions">
           <button type="button" data-close>取消</button
