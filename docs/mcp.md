@@ -77,6 +77,10 @@ The `picture` and `music` roles can submit placements concurrently with the four
 
 The standalone CLI bridge is enabled by `cocut studio`. A stdio server owns its own board and uses MCP tools directly. Browser WebMCP inspection is read-only. See the [Studio guide](studio.md) for interactive editing and code updates.
 
+## Replay movie
+
+With a verified export open in Studio, use **导出 → 协作回放 / MP4**. The local command `cocut replay <project-uuid> --out /path/to/media/.cocut --from 0 --duration 16` uses the latest saved version. Pointer positions come from the frame decisions. The preview window plays a continuous excerpt. A replay can reveal outtakes, captions and source thumbnails even when the main cut excludes them. Review locally before sharing.
+
 ## Speech, graphic direction and Vlog
 
 For speech use `swarm_open` with a timed SRT, or `asr: true` when enabled at startup. `scriptCaptions` expects a checked, line-broken transcript. Weak matches or changed digits stop the alignment. Inspect `reviewLines`, `unresolved`, `retakes` and `scenes` via `swarm_status` before proposing edits.

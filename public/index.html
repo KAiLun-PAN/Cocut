@@ -482,6 +482,34 @@
       <h2>导出当前版本</h2>
       <p id="outInfo"></p>
       <div id="links"></div>
+      <details id="playbackExport">
+        <summary>协作回放 / MP4</summary>
+        <form id="playbackForm">
+          <p>用整条时间线的操作记录重放剪辑。画面会显示原片缩略图和字幕，分享前请检查。</p>
+          <div class="playbackRange">
+            <label
+              >起点（秒）<input id="playFrom" type="number" required min="0" step="0.01" value="0"
+            /></label>
+            <label
+              >时长（秒）<input
+                id="playDuration"
+                type="number"
+                required
+                min="0.3"
+                max="60"
+                step="0.01"
+                value="23"
+            /></label>
+          </div>
+          <label>光标音效<input id="playClicks" type="checkbox" checked /></label>
+          <button type="submit" id="makePlayback">生成回放</button>
+          <div id="playResult" role="status"></div>
+        </form>
+      </details>
+      <details id="exportFiles">
+        <summary>剪辑记录 / JSON</summary>
+        <div id="recordsFiles"></div>
+      </details>
       <div class="actions"><button data-close>完成</button></div>
     </dialog>
     <dialog id="conflicts" aria-labelledby="conflictHeading">

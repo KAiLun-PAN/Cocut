@@ -58,3 +58,44 @@ test(
     assert.deepEqual(await restore.json(), initial.options)
   }
 )
+
+test(
+  'Studio can export a verified action replay without exposing unused bin files or changing the edit',
+  { timeout: 60000 },
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'cocut replay-'))
+    const initial = { ...(await sample()), extras: true }
+    const app = await studio({ root, initial })
+    t.after(async () => {
+      app.close()
+      await rm(root, { recursive: true, force: true, maxRetries: 5 })
+    })
+    const get = (s, args) => fetch(new URL(s, app.url), args)
+    const request = (payload) =>
+      get('playback', { method: 'POST', headers: { 'X-Cocut': '1' }, body: JSON.stringify(payload) })
+    const job = app.active
+    await job.done
+    assert.equal(job.status, 'ready', job.error)
+    const before = await readFile(join(job.dir, 'v1', 'actions.json'), 'utf8')
+    const config = { version: 1, from: 1.7, duration: 1.4 }
+    assert.equal((await request({ ...config, version: 2 })).status, 409)
+    assert.equal((await request({ ...config, from: 88 })).status, 400)
+    assert.equal((await request({ ...config, duration: 61 })).status, 400)
+    assert.equal((await get('playback?file=../cut.mp4')).status, 404)
+    const result = await (await request(config)).json()
+    assert.ok(result.file, result.error)
+    assert.equal(result.duration, 1.4)
+    assert.equal(result.actions, JSON.parse(before).actions.length)
+    assert.ok(result.maxCursors > 5)
+    assert.ok(!('mp4' in result))
+    assert.equal((await (await request(config)).json()).file, result.file)
+    const res = await get('playback?file=' + result.file + '&download', {
+      headers: { Range: 'bytes=0-63' },
+    })
+    assert.equal(res.status, 206)
+    assert.match(res.headers.get('Content-Disposition'), /cocut-v1-replay\.mp4/)
+    assert.equal(Buffer.from(await res.arrayBuffer()).toString('ascii', 4, 8), 'ftyp')
+    assert.equal(job.p.version, 1)
+    assert.equal(await readFile(join(job.dir, 'v1', 'actions.json'), 'utf8'), before)
+  }
+)

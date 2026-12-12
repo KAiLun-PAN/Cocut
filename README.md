@@ -21,7 +21,8 @@ npx -y github:KAiLun-PAN/Cocut studio
 3. 拖两端裁短，拖动主片段重排。点字幕改字，选中片段调整音量或画中画。支持分割、复制、删除、撤销与重做。按 **应用修改** 生成新版本。
 4. 剪口播时，在 **可剪 Cocut → 新建剪辑** 中选「口播成片」，附上 SRT 或开启本地转写。在字幕检查器逐句选择版式、改标题和出现时长。
 5. 剪 Vlog 时，把两段以上的视频拖进素材库，点 **组接**。选择顺序、画幅、目标秒数和配乐。新项目保留可调整的镜头边缘。
-6. 右上角导出 MP4、SRT、时间线 XML、剪辑或动作 JSON。导出的是已完成版本。未应用的草稿和协作提案只在当前会话中。
+6. 在 **导出 → 协作回放 / MP4** 里生成多光标视频。播放器展示已导出的成片片段，光标重放整条片子的操作。分享前检查原片缩略图和字幕。
+7. 同一菜单还可导出成片 MP4、SRT、时间线 XML 和剪辑记录。导出使用已保存版本。未应用的草稿和协作提案只在当前会话中。
 
 [使用多轨和代码素材](docs/studio.md) · [在 Agent 中打开这个项目](docs/mcp.md)
 
@@ -43,7 +44,7 @@ cocut studio wide.mp4 detail.mov end.webm --target 16
 - `--script` 接受 UTF-8 纯文本提词稿，需要时间对齐的 SRT 或 ASR。在匹配良好时辅助校对和识别局部重录。重录自动删除需显式启用 `--dedupe`。若后一句没有匹配证据，程序会保留可疑段以供复核。
 - `--script-captions` 仅用于已经听校的分行稿。按字词时间对齐，匹配不足或数字对不上会中止这一步。请复听标出的疑点，避免用原始脚本覆盖临场改词。
 - `cocut montage` 按提供的顺序从 2–24 段视频各挑一个连续片段，优先避开黑场、抖动和突变。`--aspect auto|portrait|landscape|square` 控制居中裁切。请检查主体和故事顺序。一段无对白长素材用 `cocut cut travel.mp4 --mode montage --target 18`。
-- 输出默认位于当前目录的 `.cocut/`。可用 `--out` 更改。用 `--plan plan.json` 传入 `cuts`、`protect`、`edits` 等选项。`cuts` 和 `protect` 用原片秒数，主轨和附加片段用项目帧数，均包含起点、不含终点。在同一个目录用 `cocut studio --resume <项目 UUID>` 回到已导出的工程。
+- 输出默认位于当前目录的 `.cocut/`。可用 `--out` 更改。用 `--plan plan.json` 传入 `cuts`、`protect`、`edits` 等选项。`cuts` 和 `protect` 用原片秒数，主轨和附加片段用项目帧数，均包含起点、不含终点。在同一个目录用 `cocut studio --resume <项目 UUID>` 回到已导出的工程。用 `cocut replay <项目 UUID> --from 0 --duration 16` 生成协作回放。
 
 ## 接入 Agent
 

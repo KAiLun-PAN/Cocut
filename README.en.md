@@ -30,6 +30,10 @@ Use `--script-captions` only with a reviewed transcript, one phrase per line. Th
 
 For a scenic edit use **组接** in the bin or give the CLI 2–24 videos in story order. Cocut selects a continuous window per file, normalizes frame rate and crop, and cuts to the chosen track. Check the centered crop and listen to the final MP4 for ambience transitions. Reopen with `cocut studio --resume <project-uuid>` using the same output directory.
 
+## Export a multi-cursor replay
+
+Open **导出 → 协作回放 / MP4** or run `cocut replay <project-uuid> --from 0 --duration 16` in the project workspace. The monitor plays a continuous excerpt of the exported cut. Pointers replay the complete edit at a readable speed in a fixed layout. Add `--no-sfx` to mute pointer clicks. The replay uses generic asset names but may show source thumbnails and captions from other parts of the recording. Review before sharing.
+
 ## Shared editing
 
 The same MCP session can receive independent role patches concurrently. One coordinator validates locks, revision numbers, caption edges, and a source-to-output frame map. A verified export adds a new version. Use the [MCP guide](docs/mcp.md) or run `npm test` for an executable example. The optional local model mode makes one request for `--agents solo` or three concurrent requests for `--agents team`. A fourth request can select emphasis from eligible caption IDs in `studio` style. Multiple pointers visualize operations at a readable cadence. They do not count model calls or expose private reasoning.

@@ -15,6 +15,7 @@ const help = `可剪 Cocut · local video editor
   cocut montage first.mp4 second.mp4 [...files] [--target 18] [--music scenic|soul|talk|off]
                      [--aspect auto|landscape|portrait|square] [--out directory]
   cocut studio first.mp4 second.mp4 [...files] [--target 18] [--aspect auto]
+  cocut replay project-uuid [--out directory] [--from seconds] [--duration seconds] [--no-sfx]
   cocut demo [--out directory] [--agents team|solo --brief "..."]
   cocut cut input.mp4 [--srt file.srt | --asr] [--dedupe] [--burn] [--script script.txt]
                      [--style plain|captions|studio] [--music off|soul|talk|scenic] [--voice keep|studio]
@@ -51,6 +52,8 @@ async function main() {
       'script-captions': bool,
       root: string,
       resume: string,
+      from: string,
+      duration: string,
       asset: string,
       name: string,
       file: string,
@@ -81,6 +84,29 @@ async function main() {
   })
   if (v.help || command === 'help') {
     console.log(help)
+    return
+  }
+  if (command === 'replay') {
+    const { z } = await import('zod')
+    const { realpath } = await import('node:fs/promises')
+    const { under } = await import('../lib/library.js')
+    const { playback } = await import('../lib/playback.js')
+    const unknown = Object.keys(v).find((k) => !['out', 'from', 'duration', 'no-sfx'].includes(k))
+    if (unknown || rest.length || !file)
+      throw Error(
+        'Use cocut replay project-uuid [--from seconds] [--duration seconds] [--out directory] [--no-sfx]'
+      )
+    const root = await realpath(resolve(v.out || '.cocut')),
+      dir = await under(root, z.string().uuid().parse(file))
+    if (dir !== join(root, file)) throw Error('Unsupported project link')
+    const signal = new AbortController()
+    process.once('SIGINT', () => signal.abort())
+    const output = await playback(
+      dir,
+      { from: Number(v.from ?? 0), duration: Number(v.duration ?? 23), clicks: !v['no-sfx'] },
+      signal.signal
+    )
+    console.log(JSON.stringify(output, null, 2))
     return
   }
   if (command === 'montage' || (command === 'studio' && rest.length)) {

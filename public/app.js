@@ -923,6 +923,38 @@ $('swarm').onclick = async () => {
     },
   })
 }
+let exporting
+$('playbackForm').oninput = () => {
+  $('playResult').replaceChildren()
+}
+$('playbackForm').onsubmit = async (e) => {
+  e.preventDefault()
+  const target = exporting
+  if (!target || target.busy) return
+  const { id, version } = target
+  const from = +$('playFrom').value,
+    duration = +$('playDuration').value,
+    clicks = $('playClicks').checked
+  const button = $('makePlayback'),
+    output = $('playResult')
+  target.busy = true
+  button.disabled = true
+  output.textContent = '正在本机生成…'
+  try {
+    const data = await api('playback', { version, from, duration, clicks }, id)
+    if (target !== exporting) return
+    output.replaceChildren()
+    const a = add(output, 'a', '', '下载回放 · ' + data.duration.toFixed(2) + ' 秒')
+    a.href = q('playback', id) + '&file=' + data.file + '&download'
+    a.download = ''
+    add(a, 'span', '', '↓')
+  } catch (e) {
+    if (target === exporting) output.textContent = e.message
+  } finally {
+    target.busy = false
+    if (target === exporting) button.disabled = false
+  }
+}
 $('download').onclick = () => {
   $('outInfo').textContent =
     'v' +
@@ -932,6 +964,18 @@ $('download').onclick = () => {
     ' 秒' +
     (dirty ? ' · 未应用的更改不包含在内' : '')
   $('links').replaceChildren()
+  $('recordsFiles').replaceChildren()
+  $('exportFiles').open = false
+  if (exporting?.id !== state.id || exporting?.version !== state.version) {
+    exporting = { id: state.id, version: state.version }
+    $('playbackExport').open = false
+    $('makePlayback').disabled = false
+    $('playFrom').value = 0
+    $('playFrom').max = Math.max(0, state.edit.duration - 0.3).toFixed(2)
+    $('playDuration').value = Math.max(0.3, Math.min(23, state.edit.duration)).toFixed(2)
+    $('playClicks').checked = $('fx').getAttribute('aria-pressed') !== 'false'
+    $('playResult').replaceChildren()
+  }
   for (const [path, title] of [
     ['cut.mp4', '视频  /  MP4'],
     ['captions.srt', '字幕  /  SRT'],
@@ -943,7 +987,7 @@ $('download').onclick = () => {
     ...(state.edit.storyboard ? [['storyboard.json', '动效与配乐  /  JSON']] : []),
   ]) {
     if (path === 'captions.srt' && !state.edit.captions.length) continue
-    const a = add($('links'), 'a', '', title)
+    const a = add($(path.endsWith('.json') ? 'recordsFiles' : 'links'), 'a', '', title)
     a.href = q(path) + '&download'
     a.download = ''
     add(a, 'span', '', '↓')

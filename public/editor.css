@@ -840,3 +840,67 @@ body.editView:not(.showtime) #tracks {
 .takeRow:has(input:not(:checked)) label {
   opacity: 0.55;
 }
+
+#exports details {
+  margin-top: 8px;
+}
+#exports summary {
+  cursor: pointer;
+  padding: 12px;
+  border: 1px solid #39393e;
+  border-radius: 7px;
+  background: #29292d;
+  display: flex;
+  justify-content: space-between;
+}
+#exports summary::after {
+  content: '＋';
+  color: #b5b6be;
+}
+#exports details[open] summary::after {
+  content: '−';
+}
+#exports summary::-webkit-details-marker {
+  display: none;
+}
+#recordsFiles {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+#playbackForm {
+  padding: 0 8px 10px;
+}
+#playbackForm p,
+#playResult {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #bebfc8;
+}
+#playResult:not(:empty) {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+#playbackForm button,
+#playResult a {
+  width: 100%;
+}
+#playResult a {
+  background: #e8eaee;
+  color: #202126;
+  font-size: 13px;
+}
+.playbackRange {
+  display: flex;
+  gap: 14px;
+}
+.playbackRange label {
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  flex: 1;
+}
+.playbackRange input {
+  width: 100%;
+  max-width: none;
+}

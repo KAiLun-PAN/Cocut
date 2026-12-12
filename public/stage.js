@@ -42,6 +42,9 @@ export function phaseAt(t) {
 export function stage({ ctx: c, tape, analysis, edit, motion, images, click = () => {} }) {
   const { frames: N, output: M, parts, reels, splits, captions } = tape
   const { wave } = analysis.audio
+  const commands = new Map(tape.actions.map((a) => [a.id, a]))
+  const cards = tape.actions.filter((a) => a.op === 'graphic')
+  const closeups = tape.actions.filter((a) => a.op === 'reframe')
   const moves = motion.map(([area, size, start, keyframes]) => ({
     size,
     keyframes: keyframes.filter((k) => k[4] === 'm'),
@@ -509,12 +512,14 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
         )
         if (monitor?.pressed) line(monitor.x, row.y, monitor.x, row.y + row.height, monitor.tone, 2)
       }
-      if (wave.length && t > 0.61) {
+      if (wave.length && p.fade && t > 0.61) {
         for (let d = 0; d < 2; d++) {
           const left = d === 0,
             start = 0.694 + q * 0.108 + d * 0.025
+          const action = commands.get(p.fade)
+          const ms = Math.round(((left ? action.inSamples : action.outSamples) * 1000) / action.rate)
           const anchor = left ? x : right - 2,
-            end = anchor + (left ? 1 : -1) * Math.min(w / 4, 19)
+            end = anchor + (left ? 1 : -1) * Math.max(4, Math.min(w * 0.45, (ms * fps * W) / (1000 * M)))
           const y1 = a.y + 4,
             y2 = a.y + a.height - 3
           const p0 = stroke(
@@ -530,7 +535,7 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
             const z = ease(t, start, start + 0.048)
             line(anchor, y2, lerp(anchor, end, z), lerp(y2, y1, z), '#a4e2ed', 1.4)
             box(lerp(anchor, end, z) - 2, lerp(y2, y1, z) - 2, 4, 4, '#d4f2f8')
-            if (p0?.pressed) text(left ? '6 ms' : '8 ms', anchor + (left ? 5 : -29), y1 + 8, '#ecfcff', 10)
+            if (p0?.pressed) text(ms + ' ms', anchor + (left ? 5 : -38), y1 + 8, '#ecfcff', 10)
           }
         }
       }
@@ -569,13 +574,59 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
         if (p1?.pressed) line(p1.x, s.y, p1.x, s.y + s.height, p1.tone, 1.65)
       }
     }
+    // Pinned titles and punch-ins are compiled from the same commands as
+    // the export. Extend each visible mark to the real out point.
+    if (t > 0.64)
+      for (const [group, list, lane, task] of [
+        ['graphic', cards, s, '动效'],
+        ['reframe', closeups, v, '近景'],
+      ]) {
+        if (!lane || lane.height < 5) continue
+        for (const [i, action] of list.entries()) {
+          const graphic = group === 'graphic',
+            shot = action.shot,
+            scene = action.scene
+          const left = dest(graphic ? scene.start * fps : shot.at)
+          const right = dest(graphic ? scene.end * fps : shot.at + shot.frames)
+          const y = lane.y + lane.height - 3
+          const start = (graphic ? 0.685 : 0.721) + rank(i, list.length) * 0.175
+          const end = start + Math.min(0.06, 0.5 / list.length)
+          if (t < start - 0.035) continue
+          const hand =
+            i % Math.max(1, Math.ceil(list.length / 16)) === 0
+              ? stroke(
+                  i + (graphic ? 12 : 16),
+                  task,
+                  start,
+                  end,
+                  [left, y],
+                  [right, y],
+                  action.id,
+                  group + i
+                )
+              : null
+          if (t < start) continue
+          const x = lerp(left, right, ease(t, start, end))
+          const color = hand?.pressed ? hand.tone : graphic ? '#e2b170' : '#7fb2e6'
+          if (hand?.pressed) {
+            hand.x = x
+            hand.y = y
+          }
+          box(left, y, Math.max(1, x - left - 1), 2, color, 1)
+          if (hand?.pressed || x - left > 8) box(left, y - 3, 2, 5, color, 1)
+          if (!graphic && x - left > 58) {
+            box(left + 3, y - 16, 46, 14, '#111b29dd', 3)
+            text((shot.zoom * 100).toFixed(1) + '%', left + 6, y - 9, '#cfdef7', 10, 42)
+          }
+        }
+      }
     // A placement travels from the exact asset card to its output lane.
     // All targets come from the same ledger passed into FFmpeg.
     for (const [i, clip] of (tape.layers || []).entries()) {
       const lane = rects[clip.track],
         item = rects.assets?.[clip.asset + '-' + clip.revision] || rects.assets?.[clip.asset]
       if (!lane?.width || !item) continue
-      const start = 0.592 + rank(i, tape.layers.length) * 0.195,
+      const start = 0.582 + (clip.at / M) * 0.195 + (clip.track.startsWith('a') ? 0.009 : 0),
         end = start + Math.min(0.106, 0.95 / tape.layers.length)
       const x = dest(clip.at),
         w = Math.max(2, dest(clip.at + clip.frames) - x - 1),
@@ -605,7 +656,7 @@ export function stage({ ctx: c, tape, analysis, edit, motion, images, click = ()
             text(item.name, x + 5, y + h / 2, '#f6f7ff', 11, w - 10)
           }
         } else if (item.image?.naturalWidth && w > 5) {
-          const iw = Math.min(w * 0.55, h * 1.77)
+          const iw = Math.min(w * 0.55, h * (item.image.naturalWidth / item.image.naturalHeight))
           c.drawImage(item.image, x + 1, y + 1, Math.max(iw - 1, 1), Math.max(h - 2, 1))
           text(item.name, x + iw + 5, y + h / 2, '#f6f7ff', 11, w - iw - 10)
         }
