@@ -39,6 +39,7 @@ export function sequence(edit, analysis) {
       parts.push({ from, to, remove: true, reasons, id: record({ op: 'lift', from, to, reasons }) })
     }
   }
+  const overlap = (i) => Math.round(((edit.ambience?.[i] || 0) * 48000) / meta.fps)
   for (const s of clips) {
     const { from, to, at, index, gain } = s
     const part = { from, to, at, index }
@@ -49,16 +50,18 @@ export function sequence(edit, analysis) {
         from: at,
         to: at + to - from,
         inSamples:
-          edit.ambience && index === 0
+          overlap(index) ||
+          (edit.ambience && index === 0
             ? Math.min(11520, Math.floor((((to - from) * 48000) / meta.fps) * 0.28))
-            : 288,
+            : 288),
         outSamples:
-          edit.ambience && index === clips.length - 1
+          overlap(index + 1) ||
+          (edit.ambience && index === clips.length - 1
             ? Math.min(
                 29280,
                 Math.floor((((to - from + (edit.ambience[index] || 0)) * 48000) / meta.fps) * 0.3)
               )
-            : 384,
+            : 384),
         ...(edit.ambience?.[index] ? { prelap: edit.ambience[index] } : {}),
         rate: 48000,
       })

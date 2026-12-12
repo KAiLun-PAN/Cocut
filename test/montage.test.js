@@ -1,3 +1,4 @@
+import { filters } from '../lib/render.js'
 import { layerGraph } from '../lib/layers.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -240,5 +241,58 @@ test(
         rate
       )
     }
+  }
+)
+
+test(
+  'reordered ambience crosses before the picture cut and holds its level to the sample',
+  { timeout: 15000 },
+  async () => {
+    const meta = { duration: 4, fps: 30, audio: 'aac', channels: 2 }
+    const spans = [
+      { from: 60, to: 90, at: 0 },
+      { from: 15, to: 45, at: 30 },
+      { from: 90, to: 120, at: 60 },
+    ]
+    const edit = { spans, frames: 90, rate: '30/1', ambience: [0, 12, 6] }
+    const graph = filters(edit, meta)
+    const buffers = []
+    await encode(
+      [
+        '-f',
+        'lavfi',
+        '-i',
+        "color=s=64x64:d=4:r=30[out0];aevalsrc='if(lt(t,2),0.2*sin(2*PI*720*t),0.2*sin(2*PI*360*t))':s=48000:d=4,pan=stereo|c0=c0|c1=c0[out1]",
+        '-filter_complex',
+        graph + ';[v]nullsink',
+        '-map',
+        '[a]',
+        '-ac',
+        '2',
+        '-ar',
+        '48000',
+        '-f',
+        'f32le',
+        'pipe:1',
+      ],
+      { data: (c) => buffers.push(c) }
+    )
+    const pcm = Buffer.concat(buffers)
+    assert.equal(pcm.length, 3 * 48000 * 2 * 4)
+    function level(t, freq) {
+      let sum = 0
+      for (let i = -600; i < 600; i++) {
+        const n = Math.round(t * 48000) + i
+        sum += pcm.readFloatLE(n * 8) * Math.sin((2 * Math.PI * freq * n) / 48000)
+      }
+      return sum / 600
+    }
+    assert.ok(level(0.45, 360) > 0.19 && Math.abs(level(0.45, 720)) < 0.001)
+    for (const t of [0.8, 1.9]) {
+      for (const f of [360, 720])
+        assert.ok(Math.abs(level(t, f) - Math.SQRT1_2 * 0.2) < 0.008, t + ' ' + f + ' Hz')
+    }
+    assert.ok(level(1.5, 720) > 0.19 && Math.abs(level(1.5, 360)) < 0.001)
+    assert.ok(level(2.3, 360) > 0.19 && Math.abs(level(2.3, 720)) < 0.001)
   }
 )
