@@ -21,6 +21,16 @@ export function captionsFor(analysis, spans, options = {}) {
   return captions
 }
 
+// Manual and assistant corrections use the same text and highlight rules.
+export function editCaption(options, id, value) {
+  const text = value.replace(/\s+/gu, ' ')
+  options.edits ??= {}
+  options.edits[id] = text
+  const card = options.art?.find((c) => c.cue === id)
+  if (card?.highlight && !text.includes(card.highlight) && !card.title?.includes(card.highlight))
+    delete card.highlight
+}
+
 // Three-way merge for a browser draft vs another tab or a new MCP revision.
 // Keep positions and trim handles together. Gain or opacity is independent
 // when both changes still refer to the same source and track.

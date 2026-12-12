@@ -1,8 +1,9 @@
 import { markPath } from './mark.js'
 import { storyboard } from './storyboard.js'
-import { captionsFor, combineDraft } from './changes.js'
+import { captionsFor, combineDraft, editCaption } from './changes.js'
 import { composer } from './composer.js'
 import { installContext } from './context.js'
+import { clock, referenceKey, cueReference } from './references.js'
 import { assetBin } from './library.js'
 import { timeline } from './timeline.js'
 import { monitor } from './monitor.js'
@@ -33,10 +34,6 @@ const add = (box, tag, cls, text) => {
   if (text != null) el.textContent = text
   box.append(el)
   return el
-}
-const clock = (t) => {
-  t = Math.max(0, t || 0)
-  return String(Math.floor(t / 60)).padStart(2, '0') + ':' + (t % 60).toFixed(2).padStart(5, '0')
 }
 const compact = (t) => clock(t).split('.')[0]
 const output = () =>
@@ -191,11 +188,21 @@ const readContext = () => ({
 })
 const chat = composer({
   read: readContext,
+  onReferences: (keys) => editor.references(keys),
   bin,
   api,
   toast,
   reveal(ref) {
-    if (ref.track) return seek('cut', ref.at / state.analysis.meta.fps)
+    if (ref.track) {
+      const fps = state.analysis.meta.fps
+      const cue =
+        ref.cue == null
+          ? null
+          : draft?.captions.find(
+              (c) => c.id === ref.cue && referenceKey(cueReference(c, fps)) === referenceKey(ref)
+            )
+      return seek('cut', cue?.start ?? ref.at / fps)
+    }
     const item = bin.getItem(ref.asset, ref.mediaRevision)
     if (item?.revision) bin.view(item)
     else toast('这份素材还在准备中')
@@ -645,11 +652,7 @@ function captions() {
         editor.rememberText()
         remembered = true
       }
-      opt.edits ??= {}
-      opt.edits[cue.id] = field.value.replace(/\s+/g, ' ')
-      const card = opt.art?.find((c) => c.cue === cue.id)
-      if (card?.highlight && !field.value.includes(card.highlight) && !card.title?.includes(card.highlight))
-        delete card.highlight
+      editCaption(opt, cue.id, field.value)
       draft = { ...draft, captions: captionsFor(state.analysis, draft.spans, opt) }
       draft.storyboard = storyboard(draft, opt, state.analysis.meta)
       viewer.reviseTitles(draft)

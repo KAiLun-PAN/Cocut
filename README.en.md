@@ -38,6 +38,12 @@ Open **导出 → 协作回放 / MP4** or run `cocut replay <project-uuid> --fro
 
 ## Shared editing
 
+**Try a single edit across picture, sound and text.** In the bundled sample, select the V2 intro, then Shift-click the A3 chime and the subtitle that begins with “光穿过薄雾”. When the Codex in-app browser exposes WebMCP, ask in the current conversation.
+
+> Shorten the intro to 2.5 seconds. Change the selected subtitle to “薄雾中，山脊泛蓝。” and play the chime one second into that line at 46% volume. Show me the draft.
+
+The three references stay highlighted. Undo all three changes with Cmd/Ctrl+Z, or choose **应用修改** to save a new version. [Browser draft API](docs/mcp.md#editing-the-active-browser-draft)
+
 **Codex desktop plugin preview.** Run this in a dedicated media directory with Node 22.14+ and a Codex CLI that supports local plugin marketplaces.
 
 ```sh

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { editCaption } from '../public/changes.js'
 import { installContext } from '../public/context.js'
 import { references } from '../public/references.js'
 import { resolveLayers } from '../public/multitrack.js'
@@ -55,12 +56,14 @@ function session(t) {
   })
   const history = []
   installContext(read, async (next, at, check) => {
-    const layers = resolveLayers(next, assets, 378, 24)
+    const layers = resolveLayers(next.layers || data.draft.layers, assets, 378, 24)
     before?.()
     check()
     history.push(data.draft)
-    data.draft = { ...data.draft, layers }
-    data.options = { ...data.options, layers }
+    data.options = structuredClone({ ...data.options, layers })
+    for (const { cue, text } of next.captions) editCaption(data.options, cue, text)
+    const captions = data.draft.captions?.map((c) => ({ ...c, text: data.options.edits?.[c.id] ?? c.text }))
+    data.draft = { ...data.draft, layers, captions }
     data.dirty = true
     data.frame = at
   })
@@ -179,5 +182,116 @@ test('WebMCP rejects wrong fields, unreferenced targets, invalid ranges and over
   await assert.rejects(submit(previewKey, [{ id: 'bell', at: 66 }], { export: true }))
   assert.equal(history.length, 0)
   assert.equal(data.dirty, false)
+  assert.equal(data.draft.layers[0].frames, 78)
+})
+
+function subtitleSession(t) {
+  const q = session(t)
+  q.data.draft.captions = [
+    { id: 2, start: 2, end: 4, text: 'A river runs' },
+    { id: 3, start: 5, end: 6.5, text: 'unselected transcript' },
+    { id: 4, start: 7, end: 8, text: 'Look closer' },
+    { id: 4, start: 10, end: 11, text: 'Look closer' },
+  ]
+  q.data.options.art = [
+    { cue: 2, kind: 'emphasis', highlight: 'runs' },
+    { cue: 4, kind: 'emphasis', title: 'Look closer', highlight: 'closer' },
+  ]
+  const preview = async (fields) =>
+    q.call('preview', { previewKey: (await q.select()).previewKey, ...fields })
+  return { ...q, preview }
+}
+
+test('selected subtitle text and a sound change form one reversible preview with no transcript dump', async (t) => {
+  const { pick, select, call, preview, data, history, tools } = subtitleSession(t)
+  assert.deepEqual(tools.get('cocut_preview').inputSchema.required, ['previewKey'])
+  assert.equal((await select()).captions, undefined)
+  pick(['caption/2-48', 'clip/bell'])
+  const selection = await select()
+  assert.deepEqual(selection.captions, [
+    { cue: 2, at: 48, frames: 48, text: 'A river runs', editable: true },
+  ])
+  assert.doesNotMatch(JSON.stringify(selection), /private|unselected|Look closer/)
+  assert.doesNotMatch(JSON.stringify(await call('timeline')), /A river|private|unselected|Look closer/)
+  const result = await preview({
+    captions: [{ cue: 2, text: '  A river   flows.  ' }],
+    adjust: [{ id: 'bell', at: 65, gain: 0.35 }],
+  })
+  assert.deepEqual(result.captions, [
+    { cue: 2, at: 48, frames: 48, text: 'A river flows.', editable: true },
+  ])
+  assert.deepEqual(
+    result.changed.map((c) => [c.id, c.at, c.gain]),
+    [['bell', 65, 0.35]]
+  )
+  assert.equal(data.options.art[0].highlight, undefined)
+  assert.equal(data.options.edits[1], 'private correction')
+  assert.equal(data.options.edits[2], 'A river flows.')
+  assert.equal(data.frame, 72)
+  assert.equal(history.length, 1)
+  assert.equal(history[0].captions[0].text, 'A river runs')
+  assert.equal(history[0].layers[1].at, 291)
+  assert.deepEqual(history[0].captions.slice(1), data.draft.captions.slice(1))
+  assert.ok((await select()).references.every((r) => r.unsaved))
+  assert.doesNotMatch(JSON.stringify(result), /unselected|Look closer/)
+})
+
+test('a repeated cue stays read-only until all its visible occurrences are attached', async (t) => {
+  const { pick, select, preview, history, data } = subtitleSession(t)
+  const correction = { cue: 4, text: 'Look here' }
+  pick(['caption/4-168'])
+  const one = await select()
+  assert.equal(one.previewKey, undefined)
+  assert.deepEqual(one.captions, [{ cue: 4, at: 168, frames: 24, text: 'Look closer', editable: false }])
+  pick(['clip/intro', 'caption/4-240'])
+  await assert.rejects(
+    preview({ captions: [correction], adjust: [{ id: 'intro', opacity: 0.5 }] }),
+    /全部副本/
+  )
+  assert.equal(history.length, 0)
+  pick(['caption/4-240', 'caption/4-168'])
+  assert.ok((await select()).captions.every((c) => c.editable))
+  const reply = await preview({ captions: [correction] })
+  assert.deepEqual(
+    reply.captions.map((c) => [c.cue, c.at, c.text]),
+    [
+      [4, 168, 'Look here'],
+      [4, 240, 'Look here'],
+    ]
+  )
+  assert.equal(history.length, 1)
+  assert.equal(data.options.art[1].highlight, 'closer')
+  assert.deepEqual(reply.changed, [])
+  assert.equal(data.draft.captions[1].text, 'unselected transcript')
+})
+
+test('subtitle previews reject a stale text, invalid input or an unrelated edit atomically', async (t) => {
+  const { pick, select, call, preview, history, data, before } = subtitleSession(t)
+  pick(['caption/2-48', 'clip/intro'])
+  const edit = { cue: 2, text: 'River.' }
+  for (const captions of [
+    [null],
+    [],
+    {},
+    'wrong',
+    [{ ...edit, cue: 3 }],
+    [{ ...edit, cue: '2' }],
+    [edit, edit],
+    [{ ...edit, time: 12 }],
+    [{ ...edit, asset: 'other' }],
+    ...['', '  ', 'two\nlines', 'one\rline', 'abc\u2028def', 'a\u0000b', 'x'.repeat(1001), 12].map(
+      (text) => [{ ...edit, text }]
+    ),
+  ])
+    await assert.rejects(preview({ captions, adjust: [{ id: 'intro', frames: 54 }] }))
+  await assert.rejects(preview({ captions: [{ cue: 2, text: 'A river runs' }] }), /没有变化/)
+  await assert.rejects(preview({ captions: [edit], submit: true }))
+  const { previewKey } = await select()
+  data.draft.captions[0].text = 'Edited by hand'
+  await assert.rejects(call('preview', { previewKey, captions: [edit] }), /cocut_selection/)
+  before(() => pick(['clip/intro']))
+  await assert.rejects(preview({ captions: [edit] }), /cocut_selection/)
+  assert.equal(history.length, 0)
+  assert.equal(data.options.edits[2], undefined)
   assert.equal(data.draft.layers[0].frames, 78)
 })

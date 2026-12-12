@@ -11,6 +11,7 @@ import {
   referenceKey,
   attachment,
   timeLabel,
+  clock,
   searchRefs,
   maxRefs,
 } from '../public/references.js'
@@ -61,6 +62,7 @@ test('the editor and mention search distinguish repeat placements and repeated s
   assert.equal(searchRefs(list, '上山', 'clip/two', 1)[0].ref.at, 32)
   assert.equal(timeLabel(995, 30), '00:33.17')
   assert.equal(timeLabel(1800, 30), '01:00.00')
+  assert.equal(clock(59.998), '01:00.00')
   const entry = attachment(list[3])
   assert.equal(JSON.parse(entry.text).cocut.codeName, 'day.mjs')
   assert.ok(entry._meta['openai/title'].includes('V2'))
@@ -287,13 +289,17 @@ test(
     const sibling = app.start(app.register(await sample()), false)
     await sibling.done
     assert.equal(app.active.id, sibling.id)
-    const saved = await post('references', { selection, ...input })
+    const saved = await post('references', { selection, ...input, pinCount: 1 })
     assert.ok(saved.ok, await saved.text())
     assert.equal(app.active.id, sibling.id)
     assert.equal((await call('swarm_studio')).structuredContent.project, job.id)
     const live = await pick()
     const reload = async () => (await (await get('state?id=' + job.id)).json()).references
     assert.deepEqual(await reload(), [sound, intro])
+    const pins = async () => (await (await get('state?id=' + job.id)).json()).referencePins
+    assert.deepEqual(await pins(), [referenceKey(sound)])
+    assert.ok(!(await post('references', { ...input, pinCount: 3 })).ok)
+    assert.deepEqual(await pins(), [referenceKey(sound)])
     assert.equal(live.selected.item.codeName, 'dawn.mjs')
     assert.deepEqual(live.references, [sound, intro])
     const [links, other] = await Promise.all([searchFor('晨光'), searchFor('钟声')])
@@ -317,6 +323,7 @@ test(
     assert.ok(!(await post('codex-draft', { ...input, prompt: 'private' })).ok)
     assert.ok((await post('references', { ...input, refs: [intro] })).ok)
     assert.deepEqual((await pick()).references, [intro])
+    assert.deepEqual(await pins(), [])
     assert.ok((await post('references', { ...input, refs: [] })).ok)
     assert.deepEqual((await pick()).references, [])
     assert.deepEqual(await reload(), [])
@@ -388,3 +395,13 @@ test(
     assert.equal((await (await get('state?id=' + job.id)).json()).version, 1)
   }
 )
+
+test('a subframe subtitle uses its actual time in the label and a frame key for edits', () => {
+  const state = { id: 'demo', name: 'local', analysis: { meta: { rate: '24/1', fps: 24 } } }
+  const draft = { captions: [{ id: 1, start: 0.65, end: 3.1, text: 'Hello' }] }
+  const row = references({ state, draft }).find((x) => x.ref.cue === 1)
+  assert.equal(row.title, '字幕 1  00:00.65')
+  assert.equal(row.key, 'caption/1-16')
+  assert.equal(row.ref.at, 16)
+  assert.equal(searchRefs([row], '00:00.65').length, 1)
+})

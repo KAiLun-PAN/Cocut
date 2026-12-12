@@ -12,7 +12,8 @@ import {
   placementGrip,
   snap,
 } from './multitrack.js'
-import { cueReference } from './references.js'
+import { cueReference, referenceKey } from './references.js'
+import { editCaption } from './changes.js'
 const $ = (id) => document.getElementById(id)
 const put = (parent, tag, cls, text) => {
   const e = document.createElement(tag)
@@ -42,6 +43,7 @@ export function timeline({
   seek,
 }) {
   const incoming = new Set()
+  let referenced = new Set()
   let undo = [],
     redo = [],
     selected = null,
@@ -103,6 +105,17 @@ export function timeline({
     selected = get().selection?.clip || null
     buttons()
     inspect()
+  }
+  // A single clip owns the inspector, but all referenced targets stay visible.
+  function markReference(node, key) {
+    node.dataset.ref = key
+    node.setAttribute('aria-pressed', String(referenced.has(key)))
+  }
+  function references(keys) {
+    if (keys.length === referenced.size && keys.every((key) => referenced.has(key))) return
+    referenced = new Set(keys)
+    for (const node of document.querySelectorAll('#tracks [data-ref]'))
+      node.setAttribute('aria-pressed', String(referenced.has(node.dataset.ref)))
   }
   function highlight() {
     for (const el of document.querySelectorAll('.clip[data-clip]'))
@@ -185,7 +198,8 @@ export function timeline({
       mark(opt, data, Math.min(t, (data.frames - 1) / fps()), type)
       const restoring = type === 'undo' || type === 'redo'
       if (type === 'sync' || type === 'assistant' || restoring) {
-        if (selected || restoring) select(active(), false, { keepReferences: true })
+        if (selected || (restoring && get().selection?.cue == null))
+          select(active(), false, { keepReferences: true })
         else {
           bin.choose(get().selection, { keepReferences: true })
           highlight()
@@ -593,6 +607,7 @@ export function timeline({
   function hook(node, c) {
     node.classList.add('clip')
     node.dataset.clip = c.id
+    markReference(node, 'clip/' + c.id)
     node.classList.toggle('selected', selected === c.id)
     node.title =
       (take(c)?.name || bin.getItem(c.asset)?.name || '素材') +
@@ -660,6 +675,7 @@ export function timeline({
       if (!cue) continue
       node.tabIndex = 0
       node.setAttribute('role', 'button')
+      markReference(node, referenceKey(cueReference(cue, fps())))
       node.setAttribute('aria-label', '字幕 ' + cue.id + ' · ' + clock(cue.start) + ' · ' + cue.text)
       const selectCaption = (e) => {
         e.stopPropagation()
@@ -962,14 +978,18 @@ export function timeline({
     }
   }
   return {
-    async preview(layers, at, check) {
-      const before = draft()
-      await apply({ ...options(), layers }, selected, at / fps(), 'assistant', check)
+    async preview({ layers, captions }, at, check) {
+      const before = draft(),
+        next = copy(options())
+      if (layers) next.layers = layers
+      for (const { cue, text } of captions) editCaption(next, cue, text)
+      await apply(next, selected, at / fps(), 'assistant', check)
       reconcile(before)
-      toast('已更新选中片段 · 可撤销，应用后另存新版')
+      toast('已更新选区 · 可撤销，应用后另存新版')
     },
     revise: (opt) => apply(opt, selected, cursor(), 'settings'),
     rememberText,
+    references,
     draw,
     rows,
     select,

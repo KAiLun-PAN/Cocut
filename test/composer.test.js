@@ -7,7 +7,7 @@ import { references, maxRefs, cueReference, attachment } from '../public/referen
 
 // The same editor component runs in the embedded app and in an ordinary tab.
 // Stub DOM primitives here so the actual selection logic runs in both modes.
-function fixture(t, { embedded = true, early = false } = {}) {
+function fixture(t, { embedded = true, early = false, restore, onReferences } = {}) {
   const state = {
     id: randomUUID(),
     version: 1,
@@ -93,7 +93,8 @@ function fixture(t, { embedded = true, early = false } = {}) {
     writes.push(structuredClone({ route, data, id }))
     return route === 'desktop-ready' ? { connectionId: 'session' } : {}
   }
-  const chat = composer({ read, api, toast: (s) => toasts.push(s), bin: { getItem() {} } })
+  if (restore) Object.assign(state, restore(references(read())))
+  const chat = composer({ read, api, onReferences, toast: (s) => toasts.push(s), bin: { getItem() {} } })
   const notify = (type, event) => port.onmessage({ data: { type, ...event } })
   const mount = () => {
     connect({ source: window.parent, data: 'cocut:connect', ports: [port] })
@@ -270,4 +271,40 @@ test('embedded diagnostics wait for the connection and forward counts only', asy
     writes.slice(1).map((x) => x.data),
     ['selection', 'draft'].map((kind) => ({ connectionId: 'session', kind, count: 2 }))
   )
+})
+
+test('reload keeps explicit @ picks distinct from a temporary multiselection', async (t) => {
+  const visible = []
+  const { chat, cues, writes, keys } = fixture(t, {
+    embedded: false,
+    restore: (rows) => ({
+      references: ['caption/5-96', 'clip/intro', 'clip/bell'].map(
+        (k) => rows.find((row) => row.key === k).ref
+      ),
+      referencePins: ['caption/5-96'],
+    }),
+    onReferences: (refs) => visible.push(refs),
+  })
+  assert.deepEqual(keys(), [5, 'intro', 'bell'])
+  assert.deepEqual(visible.at(-1), ['caption/5-96', 'clip/intro', 'clip/bell'])
+  chat.select(cues[2])
+  assert.deepEqual(keys(), [5, 3])
+  assert.deepEqual(visible.at(-1), ['caption/5-96', 'caption/3-48'])
+  chat.select(null)
+  assert.deepEqual(keys(), [5])
+  await setImmediate()
+  assert.equal(writes.at(-1).data.pinCount, 1)
+})
+
+test('reloading a Shift selection never turns any of its clips into @ picks', (t) => {
+  const { chat, keys, cues } = fixture(t, {
+    embedded: false,
+    restore: (rows) => ({
+      references: rows.filter((row) => row.ref.clip).map((row) => row.ref),
+      referencePins: [],
+    }),
+  })
+  assert.deepEqual(keys(), ['intro', 'bell'])
+  chat.select(cues[0])
+  assert.deepEqual(keys(), [1])
 })

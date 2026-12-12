@@ -28,7 +28,7 @@ function embedded(onMessage) {
   }
 }
 
-export function composer({ read, bin, api, toast, reveal }) {
+export function composer({ read, bin, api, toast, reveal, onReferences }) {
   const bar = $('composer'),
     box = $('composeBox'),
     input = $('ask'),
@@ -148,6 +148,7 @@ export function composer({ read, bin, api, toast, reveal }) {
     if (state.id && state.status !== 'working') {
       const { id, version, revision } = state
       const input = { selection, refs: selected(), version, revision }
+      if (Array.isArray(state.referencePins) && pinned.length) input.pinCount = pinned.length
       writes = writes
         .then(() => api('references', input, id))
         .catch((e) => {
@@ -225,12 +226,12 @@ export function composer({ read, bin, api, toast, reveal }) {
       project = data.state.id
       // The editor selection can outlive its chip. Never recreate a removed
       // attachment on reload or feed a different tab's draft to the MCP host.
-      const chosen = referenceKey(data.state.selection)
       const restored = host
         ? []
         : (data.state.references || []).filter((ref) => !ref.unsaved).map(referenceKey)
-      live = restored.includes(chosen) ? [chosen] : []
-      pinned = restored.filter((k) => k !== chosen)
+      const explicit = new Set(data.state.referencePins || [])
+      pinned = restored.filter((k) => explicit.has(k))
+      live = restored.filter((k) => !explicit.has(k))
       pendingPin = null
       input.value = ''
       last = ''
@@ -311,6 +312,7 @@ export function composer({ read, bin, api, toast, reveal }) {
   }
   function paint() {
     const list = rows()
+    onReferences?.(list.map((row) => row.key))
     if (host) {
       toggle.hidden = !canPin
       toggle.disabled = !!pendingPin || !list.length || read().state.status === 'working'

@@ -3,7 +3,10 @@
 const kind = { image: '图片', video: '视频', audio: '音频' }
 export const maxRefs = 8
 export function timeLabel(frame, fps) {
-  const ticks = Math.round((frame / fps) * 100)
+  return clock(frame / fps)
+}
+export function clock(seconds) {
+  const ticks = Math.round(Math.max(0, seconds || 0) * 100)
   const two = (n) => String(n).padStart(2, '0')
   return two(Math.floor(ticks / 6000)) + ':' + two(Math.floor(ticks / 100) % 60) + '.' + two(ticks % 100)
 }
@@ -42,7 +45,7 @@ export function references({ state, draft, dirty = false }) {
   ])
   for (const it of state.assets || []) items.set(it.id, it)
   const all = []
-  function add(item, attrs = {}, description) {
+  function add(item, attrs = {}, description, start) {
     if (!item) return
     const ref = {
       project: state.id,
@@ -61,7 +64,9 @@ export function references({ state, draft, dirty = false }) {
     const label = ref.cue != null ? '字幕 ' + ref.cue : ref.name
     const time = ref.track ? timeLabel(ref.at, fps) + ' – ' + timeLabel(ref.at + ref.frames, fps) : ''
     const title = ref.track
-      ? (ref.cue != null ? label : ref.track.toUpperCase() + ' · ' + label) + '  ' + timeLabel(ref.at, fps)
+      ? (ref.cue != null ? label : ref.track.toUpperCase() + ' · ' + label) +
+        '  ' +
+        (start == null ? timeLabel(ref.at, fps) : clock(start))
       : label
     const detail =
       description ||
@@ -100,7 +105,7 @@ export function references({ state, draft, dirty = false }) {
     })
   }
   for (const cue of draft?.captions || []) {
-    add(items.get('main'), cueReference(cue, fps), cue.text.slice(0, 96))
+    add(items.get('main'), cueReference(cue, fps), cue.text.slice(0, 96), cue.start)
   }
   return all
 }

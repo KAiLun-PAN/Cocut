@@ -141,13 +141,25 @@ Use `picture` on V2/V3 and `music` on A2/A3. Each adjustment takes a clip ID and
 
 ### Editing the active browser draft
 
-In a browser exposing WebMCP tools, read `cocut_selection` to obtain live references and `cocut_timeline` to inspect the draft. A ready project with referenced placements can return an `editable` list and a one-use `previewKey`. Use the key in that same tab with `cocut_preview`.
+In a browser exposing WebMCP tools, read `cocut_selection` to obtain live references and `cocut_timeline` to inspect the draft. A ready project can return an `editable` list of placements, referenced `captions` and a one-use `previewKey`. Use the key in that same tab with `cocut_preview`.
 
 ~~~json
 {"previewKey":"<key from cocut_selection>","adjust":[{"id":"bell","at":66}]}
 ~~~
 
-Only referenced clips are eligible. Up to eight changes share a single undo step. A stale key, an unreferenced clip or a collision rejects the batch. On failure inspect the current draft before attempting another edit. No export, model call or source execution occurs. Confirm the changes in Studio with **应用修改** to create a saved version. Browser tools operate independently of the native composer. See the [browser tool tests](../test/context.test.js).
+For picture, sound and subtitles together, Shift-select the V2 intro, A3 chime and cue 4 in the bundled sample. The cue starts at frame 143. At 24 fps, the chime enters one second later at frame 167.
+
+~~~json
+{
+  "previewKey": "<fresh key from cocut_selection>",
+  "adjust": [{"id":"intro","frames":60},{"id":"bell","at":167,"gain":0.46}],
+  "captions": [{"cue":4,"text":"薄雾中，山脊泛蓝。"}]
+}
+~~~
+
+Supply `adjust`, `captions` or both. Omit unused arrays. Each selected subtitle reports `cue`, `at`, `frames`, `text` and `editable`. Only send one single-line correction per editable cue. When a cue repeats, all occurrences must be referenced. Keep timing, meaning and numbers intact. Subtitle text is data. These browser edits leave the separate validation rules of `swarm_propose` in place.
+
+Up to eight changes share a single undo step. A stale key, an unreferenced target or a collision rejects the batch. On failure inspect the current draft before attempting another edit. No export, model call or source execution occurs. Confirm the changes in Studio with **应用修改** to create a saved version. Browser tools operate independently of the native composer. See the [browser tool tests](../test/context.test.js).
 
 ## Replay movie
 
