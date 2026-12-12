@@ -126,7 +126,7 @@ export function stage({
     return best
   }
   function pointer({ id, x, y, alpha, size, tone, pressed, pulse, trail }) {
-    const px = 24 * scale * size * (pressed ? 0.94 : 1)
+    const pointerScale = scale * size * (pressed ? 0.94 : 1)
     c.save()
     c.globalAlpha = alpha
     if (pulse >= 0 && pulse < 1) {
@@ -139,10 +139,10 @@ export function stage({
     }
     for (const [i, p] of trail.entries()) {
       c.globalAlpha = alpha * (i ? 0.045 : 0.1)
-      paintMark(c, mark, p.x, p.y, px, tone)
+      paintMark(c, mark, p.x, p.y, pointerScale, tone)
     }
     c.globalAlpha = alpha
-    paintMark(c, mark, x, y, px, tone, true)
+    paintMark(c, mark, x, y, pointerScale, tone, true)
     if (labels) {
       const fontPx = clamp(scale * 11.7, 10, 13),
         label = '剪辑 ' + String(id + 1).padStart(2, '0')

@@ -52,21 +52,31 @@ function trace() {
   return { jobs, sample }
 }
 
-test('the studio, the badge and the flying pointer share a northwest tip and a visible tail', async () => {
+test('the brand and flying pointers share a northwest tip and one concave arc between the wings', async () => {
   const icon = await readFile(new URL('../public/cocut.svg', import.meta.url), 'utf8')
+  const studio = await readFile(new URL('../public/index.html', import.meta.url), 'utf8')
   assert.ok(icon.includes('d="' + markPath + '"'))
+  assert.equal(studio.match(/<use href="#cocutMark"/g)?.length, 2)
   const c = createCanvas(56, 56).getContext('2d')
   const path = new Path2D(markPath)
-  for (const scale of [1, 0.94]) {
+  const inside = (x, y) => c.isPointInPath(path, x, y)
+  assert.ok(inside(0, 0) && inside(15.2, 6.8) && inside(5.3, 16.7))
+  // The circular recess leaves more ink at the center than a V, but
+  // still removes the straight chord between the two wing tips.
+  assert.ok(inside(8.9, 10.35))
+  assert.ok(!inside(10, 11.5) && !inside(13, 10) && !inside(8, 15))
+  for (const scale of [0.72, 0.94, 1, 1.2]) {
     c.clearRect(0, 0, 56, 56)
-    paintMark(c, path, 12, 10, 24 * scale, '#ff8844', true)
+    paintMark(c, path, 12, 10, scale, '#ff8844', true)
     const ink = (x, y) => c.getImageData(x, y, 1, 1).data[3]
     assert.ok(ink(12, 10) > 0)
-    assert.ok(ink(23, 30) > 0)
-    assert.equal(ink(10, 8), 0)
-    assert.equal(ink(27, 12), 0)
+    assert.ok(ink(12 + Math.floor(15 * scale), 10 + Math.floor(7 * scale)) > 0)
+    assert.ok(ink(12 + Math.floor(5 * scale), 10 + Math.floor(16 * scale)) > 0)
+    assert.equal(ink(9, 7), 0)
+    assert.equal(ink(23, 30), 0)
   }
 })
+
 test('free movement retains holds, a short click, and historical trails only while moving', () => {
   const path = [
     [
