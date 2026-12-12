@@ -11,6 +11,7 @@ import {
   adjustClip,
   snap,
 } from './multitrack.js'
+import { cueReference } from './references.js'
 const $ = (id) => document.getElementById(id)
 const put = (parent, tag, cls, text) => {
   const e = document.createElement(tag)
@@ -101,7 +102,7 @@ export function timeline({
       el.classList.toggle('selected', el.dataset.clip === selected)
     buttons()
   }
-  function select(c, show = true) {
+  function select(c, show = true, event) {
     selected = c?.id ?? null
     bin.hide()
     const shot = take(c)
@@ -115,11 +116,19 @@ export function timeline({
             frames: c.frames,
             from: c.from - (shot?.pos || 0),
           }
-        : null
+        : null,
+      event
     )
     highlight()
     inspect()
     if (c && show) tab('inspector')
+  }
+  function chooseCaption(cue, event) {
+    if (!cue) return
+    bin.hide()
+    selected = null
+    highlight()
+    bin.choose(cueReference(cue, fps()), event)
   }
   function chooseAsset(item) {
     selected = null
@@ -470,7 +479,7 @@ export function timeline({
     e.stopPropagation()
     stop()
     $('movie').pause()
-    select(c)
+    select(c, true, e)
     const rect = $('tracks').getBoundingClientRect(),
       total = draft().frames,
       scale = total / rect.width
@@ -583,7 +592,7 @@ export function timeline({
     node.onpointerdown = (e) => drag(e, c, node)
     node.onkeydown = (e) => {
       if (e.code === 'Enter') {
-        select(c)
+        select(c, true, e)
         seek('cut', c.at / fps())
       }
     }
@@ -635,6 +644,7 @@ export function timeline({
       if (!cue) continue
       node.onpointerdown = (e) => {
         e.stopPropagation()
+        chooseCaption(cue, e)
         tab('script')
         seek('cut', cue.start)
         const input = document.querySelector('[data-cue="' + cue.id + '"] textarea')
@@ -647,7 +657,7 @@ export function timeline({
       const r = $('audio').getBoundingClientRect()
       const f = Math.floor(((e.clientX - r.left) / r.width) * ed.frames)
       const item = rows.find((c) => f >= c.at && f < c.at + c.frames)
-      if (item) select(item)
+      if (item) select(item, true, e)
     }
     buttons()
   }
@@ -853,6 +863,7 @@ export function timeline({
     select,
     dragMaterial,
     chooseAsset,
+    chooseCaption,
     reset,
     deliver,
     updated: safe(updated),

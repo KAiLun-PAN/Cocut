@@ -24,8 +24,8 @@ const help = `可剪 Cocut · local video editor
                      [--mode speech|montage|manual] [--target seconds]
                      [--plan options.json] [--out directory] [--serial]
                      [--agents team|solo] [--brief "..."]
-  cocut mcp --root media-directory [--asr]
-  cocut install codex|claude --root media-directory [--asr] [--dry-run]
+  cocut mcp --root media-directory [--asr | --connect]
+  cocut install codex|claude --root media-directory [--asr | --connect] [--dry-run]
   cocut asset begin|progress|finish|fail|add|list|timeline|place [--name ... --asset id --code file --file file --progress 50 --out .cocut]
   cocut selected [--out .cocut]
   cocut hook [--out .cocut]
@@ -52,6 +52,7 @@ async function main() {
       'script-captions': bool,
       root: string,
       resume: string,
+      connect: bool,
       from: string,
       duration: string,
       asset: string,
@@ -86,6 +87,8 @@ async function main() {
     console.log(help)
     return
   }
+  if (v.connect && (v.asr || !['mcp', 'install'].includes(command)))
+    throw Error('--connect attaches to a running studio. Use --asr on the studio if necessary.')
   if (command === 'replay') {
     const { z } = await import('zod')
     const { realpath } = await import('node:fs/promises')
@@ -187,6 +190,10 @@ async function main() {
     return
   }
   if (command === 'mcp') {
+    if (v.connect) {
+      const { connectStudio } = await import('../lib/connected.js')
+      return connectStudio(v.root)
+    }
     const { runMcp } = await import('../lib/mcp.js')
     return runMcp(v.root, v.asr)
   }
@@ -205,6 +212,7 @@ async function main() {
       '--root',
       resolve(v.root),
       ...(v.asr ? ['--asr'] : []),
+      ...(v.connect ? ['--connect'] : []),
     ]
     if (v['dry-run']) {
       console.log(JSON.stringify([file, ...args]))
@@ -219,7 +227,11 @@ async function main() {
     const r = exec(args, 'inherit')
     if (r.error || r.status !== 0 || exec(['mcp', 'get', 'cocut']).status !== 0)
       throw r.error || Error('Could not verify MCP registration')
-    console.log('Registered cocut. Restart your agent and call swarm_open with demo=true.')
+    console.log(
+      v.connect
+        ? 'Registered cocut. With Studio running, reconnect your host and open swarm_studio.'
+        : 'Registered cocut. Restart your agent and call swarm_studio.'
+    )
     return
   }
   if (

@@ -48,7 +48,19 @@ cocut studio wide.mp4 detail.mov end.webm --target 16
 
 ## 接入 Agent
 
-在专门的素材目录运行。以下命令会在已安装且可用的宿主 CLI 中注册持久的本机 MCP 服务。首次注册后重启宿主。只需要其中一行。
+**直接点画面上的片段。** 右侧默认显示检查器。点素材、时间线片段或字幕，底部会出现带缩略图或时间码的引用。用 `@` 搜索更多内容，按住 Shift 再点可以多选。试试选中片头和钟声，告诉 Codex “让声音在片头结束前半秒响起，给我看草稿”。
+
+**让 Codex 连接已经打开的剪辑台**。在素材目录执行下面一行。首次注册后保持剪辑台运行，重新连接 Codex，再让它调用 `swarm_studio`。如果这个目录已运行 `cocut studio`，省去最后的 `&& cocut studio`。
+
+```sh
+npm install -g github:KAiLun-PAN/Cocut && cocut install codex --root "$PWD" --connect && cocut studio
+```
+
+在支持相应扩展的桌面宿主中，选区可跟随当前对话，也可以用 `@` 搜索。普通浏览器里的 **Codex 新草稿** 请求打开新对话，仍由你确认发送。也可以在已连接的对话中直接说 “读取可剪的引用”。[使用方法与兼容性](docs/studio.md#选中内容后向-codex-提问)
+
+**让宿主单独启动剪辑台**。以下两种注册方式和上方的共享模式任选一种。安装器会保留已有注册。
+
+在专门的素材目录运行。以下命令会通过已安装的宿主 CLI 注册持久的本机 MCP 服务。首次注册后重启宿主。
 
 ```sh
 npm install -g github:KAiLun-PAN/Cocut && cocut install codex --root "$PWD"

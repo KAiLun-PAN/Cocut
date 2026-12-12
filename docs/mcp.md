@@ -27,6 +27,29 @@ Other hosts can use the following JSON after replacing both absolute paths. On W
 }
 ```
 
+## Share a running Studio
+
+Use `--connect` **instead of** the standalone registration above when the user is already editing in a browser. Start in a dedicated media folder with the CLI installed. Use the default `.cocut` output directory. Custom `--out` locations are outside this bridge.
+
+```sh
+cocut install codex --root "$PWD" --connect
+cocut studio
+```
+
+Skip the second command if Studio is open. For a saved project run `cocut studio --resume <project-uuid>` instead. Set `--asr` on Studio if required. Keep Studio open and reconnect the host. Registration refuses to replace an existing server. Inspect it with `codex mcp get cocut` before changing modes. An equivalent manual stdio command is `cocut mcp --root /absolute/media/folder --connect`.
+
+In this mode, the host and the browser use one library, proposal board and render lock. Each stdio call reads the current private endpoint in `.cocut/studio.json`. If the server is unavailable, start it in the registered directory and reconnect. A disconnected relay never creates a second project.
+
+### Selection and drafts
+
+- Call `swarm_studio` with an optional project UUID to open the editor. Without an ID, it follows the last opened or explicitly selected project. An empty session starts a bundled sample. The tool returns a [fullscreen MCP App](https://developers.openai.com/plugins/build/chatgpt-ui) and requests [loopback network access](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#extended-sandbox-permissions) for the local frame. Client versions and permissions vary.
+- `swarm_selection` returns `selected` (the editor selection with any linked file) and `references` (the current set of up to eight composer items). For a request about @ items use the explicit attachments first, then the live references. Do not substitute a selection for an attachment the user removed. Pass a project ID when known. Unsaved browser edits are marked `unsaved`. Check them with the user before committing a server-side plan.
+- [Composer search](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#composer-at-mentions) advertises `swarm_mentions`. Its query returns at most 30 MCP resource links. Read the chosen URI for exact IDs, project version, proposal revision, track and frame range. Re-select expired resources. The same caption may appear more than once, so inspect its output start frame too.
+- Inside compatible hosts, selection uses `ui/update-model-context`. Explicit pinning requires the [extended draft capability](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#prompt-target-and-send-behavior). The request sets `target: "active"` and `send: false`. The control stays hidden when that capability is unavailable. An ambiguous response is never retried.
+- In a regular tab, **Codex 新草稿** uses a [new-chat deep link](https://learn.chatgpt.com/docs/app/commands#deep-links). It includes the project directory, typed request and name of a local selection snapshot. Browser support varies. For an existing connected chat, select in Studio and ask it to read `swarm_selection`. Live selection updates never include what the user typed.
+
+See the [connected transport test](../test/references.test.js) and [host protocol tests](../test/studio-app.test.js).
+
 ## A real request sequence
 
 1. Send `swarm_open` with `{"demo":true}` or `{"file":"talk.mp4","srt":"talk.srt","script":"prompt.txt"}`. Keep the returned project ID and private Studio link.
@@ -75,7 +98,7 @@ The `picture` and `music` roles can submit placements concurrently with the four
 
 `at` is the first output frame. `from` is the first frame in the placed media, measured at the project rate. `frames` is a positive duration in frames. A private project copy pins the revision. Use `v2` or `v3` for pictures, with `fit` of `cover`, `contain` or `pip`. For `pip`, set `scale` from 0.1 to 1 and `x`, `y` from 0 to 1 within remaining space. Audio uses `a2` or `a3` and linear `gain` from 0 to 2. The optional `follow` flag ties a layer to the source frame under its start during interactive reordering. A track cannot overlap itself. A plan accepts at most 64 secondary placements. To edit the primary directly, supply `overrides.primary` with an ordered list of `{id,from,to}` in source frames, excluding `to`. Optional `gain` applies to that clip's original audio.
 
-The standalone CLI bridge is enabled by `cocut studio`. A stdio server owns its own board and uses MCP tools directly. Browser WebMCP inspection is read-only. See the [Studio guide](studio.md) for interactive editing and code updates.
+The standalone CLI bridge is enabled by `cocut studio`. Without `--connect` a stdio server owns its own board. Browser WebMCP inspection is read-only. See the [Studio guide](studio.md) for interactive editing and code updates.
 
 ## Replay movie
 

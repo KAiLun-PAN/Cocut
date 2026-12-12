@@ -36,6 +36,14 @@ Open **导出 → 协作回放 / MP4** or run `cocut replay <project-uuid> --fro
 
 ## Shared editing
 
+To connect Codex to an existing Studio, install Cocut in a stable location. Run the following in a dedicated media folder with the Codex CLI available. Leave off the last `&& cocut studio` if Studio is already running in that folder.
+
+```sh
+npm install -g github:KAiLun-PAN/Cocut && cocut install codex --root "$PWD" --connect && cocut studio
+```
+
+Reconnect Codex and ask it to open `swarm_studio`. Select a clip, subtitle or asset, then Shift-click to add another. Compatible desktop hosts support live context, explicit attachment to an unsent draft, and `@` search. In a browser, type `@` in the bottom bar or press Cmd/Ctrl+J to toggle it. **Codex 新草稿** requests a new local draft. To stay in an existing connected conversation, ask for `swarm_selection`. [Setup and host support](docs/mcp.md#share-a-running-studio).
+
 The same MCP session can receive independent role patches concurrently. One coordinator validates locks, revision numbers, caption edges, and a source-to-output frame map. A verified export adds a new version. Use the [MCP guide](docs/mcp.md) or run `npm test` for an executable example. The optional local model mode makes one request for `--agents solo` or three concurrent requests for `--agents team`. A fourth request can select emphasis from eligible caption IDs in `studio` style. Multiple pointers visualize operations at a readable cadence. They do not count model calls or expose private reasoning.
 
 ## Bin and timeline

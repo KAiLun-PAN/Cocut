@@ -1,5 +1,4 @@
-/* The viewer and primary storyline stay visible. Reveal properties, logs and
-   unused lanes only when they are needed. */
+/* The viewer and primary storyline stay visible. The inspector starts open and can be collapsed. */
 :root {
   --accent: #a8caff;
   --base: #111113;
@@ -278,24 +277,6 @@ aside,
   background: #ffffff04;
   border-color: #fff3;
   color: #d9d9db;
-}
-#chosen {
-  background: #ffffff07;
-  border: 1px solid #ffffff10;
-  border-radius: 5px;
-  box-shadow: none;
-  margin: 14px 0 0;
-  color: #d0d0d5;
-}
-.selTop b,
-.selMeta button {
-  color: var(--accent);
-}
-.selMeta button {
-  background: none;
-}
-#chosen .fileTag {
-  color: #999ba4;
 }
 .bin #apply:disabled {
   display: none;
@@ -633,11 +614,13 @@ body.editView:not(.showtime) #tracks > .empty:before {
   header #project {
     display: none;
   }
-  body.properties main {
-    grid-template-columns: minmax(0, 1fr) var(--inspector);
+  :root {
+    --shelf: 186px;
+    --inspector: 211px;
   }
-  body.properties main .bin {
-    display: none;
+  .bin > .bar {
+    padding-inline: 8px;
+    gap: 4px;
   }
 }
 @media (max-width: 820px) {
@@ -669,8 +652,8 @@ body.editView:not(.showtime) #tracks > .empty:before {
     order: 4;
     max-height: 425px;
   }
-  body.properties main .bin {
-    display: flex;
+  body.noBin.properties main .bin {
+    display: none;
   }
   .bin #bank {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -873,4 +856,281 @@ body.showtime.placing .labels [class^='m'] {
 }
 #conflicts .actions {
   flex-wrap: wrap;
+}
+
+/* The local draft occupies its own row, never covers a track while dragging. */
+body.composing {
+  grid-template-rows: 49px minmax(0, 1fr) var(--timeline-height) auto;
+}
+#chatToggle {
+  font-size: 12px;
+  gap: 6px;
+  height: 29px;
+  color: #c7c7ce;
+  padding: 5px 8px;
+}
+#chatToggle[aria-expanded='true'],
+#chatToggle:hover {
+  background: #ffffff0e;
+  color: #f1f1f3;
+}
+#chatToggle svg {
+  height: 16px;
+  width: 16px;
+}
+#composer {
+  background: var(--panel);
+  padding: 10px 14px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  position: relative;
+  z-index: 12;
+  min-width: 0;
+}
+#composeBox {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 850px;
+  width: min(90%, 850px);
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 15px;
+  border: 1px solid #ffffff1f;
+  background: #252528;
+}
+#composeBox:focus-within {
+  border-color: #ffffff47;
+  background: #29292c;
+}
+#ask {
+  min-width: 60px;
+  flex: 1 1 130px;
+  line-height: 20px;
+  min-height: 27px;
+  max-height: 78px;
+  padding: 4px 0 3px;
+  resize: none;
+  outline: none;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  field-sizing: content;
+}
+#ask::placeholder {
+  color: #a3a3ae;
+}
+#mentions {
+  display: flex;
+  gap: 5px;
+  max-width: 56%;
+  min-width: 0;
+  flex-wrap: wrap;
+  max-height: 64px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+#composeBox:has(.refChip:nth-child(3)) {
+  flex-wrap: wrap;
+}
+#mentions:has(.refChip:nth-child(3)) {
+  order: -1;
+  max-width: 100%;
+  flex-basis: 100%;
+}
+#mentions:empty {
+  display: none;
+}
+#shutChat,
+#at {
+  color: #b4b4bd;
+  flex: none;
+  padding: 3px 5px;
+  border-radius: 7px;
+}
+#at {
+  font: 500 19px/22px system-ui;
+  padding-top: 0;
+}
+#at:hover,
+#shutChat:hover,
+#at[aria-expanded='true'] {
+  color: white;
+  background: #ffffff10;
+}
+#give {
+  flex: none;
+  background: #ededf1;
+  color: #15151a;
+  font-size: 11.5px;
+  font-weight: 550;
+  gap: 5px;
+  border: 0;
+  border-radius: 10px;
+  height: 29px;
+  padding: 0 10px;
+}
+#give svg {
+  width: 14px;
+  height: 14px;
+}
+#give:disabled {
+  opacity: 1;
+  background: #ffffff0b;
+  color: #92929c;
+}
+.refChip {
+  display: flex;
+  flex: none;
+  max-width: min(220px, 100%);
+  align-items: center;
+  background: #ffffff10;
+  border: 1px solid #ffffff0a;
+  border-radius: 7px;
+  font-size: 12px;
+  gap: 6px;
+  padding: 3px 4px;
+  white-space: nowrap;
+}
+.refName,
+.refText b,
+.refText small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.refChip img,
+.refIcon {
+  width: 24px;
+  height: 19px;
+  flex: none;
+  border-radius: 4px;
+  object-fit: cover;
+  background: #131316;
+}
+.refIcon {
+  display: grid;
+  place-items: center;
+  font-weight: 650;
+  color: #d7cafa;
+}
+.refChip button.refLink {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  gap: 6px;
+  font: inherit;
+  color: inherit;
+}
+.refChip button.plain:not(.refLink) {
+  padding: 0 2px;
+  font-size: 15px;
+  line-height: 18px;
+  color: #aaaab2;
+}
+.refChip button:hover {
+  color: white;
+  background: none;
+}
+#matches {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 9px);
+  max-height: min(330px, 46dvh);
+  width: min(398px, 96vw);
+  padding: 5px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  background: #252528;
+  border: 1px solid #ffffff20;
+  border-radius: 14px;
+  box-shadow: 0 12px 36px #0006;
+}
+.refResult.plain {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 9px;
+  text-align: left;
+}
+.refResult[aria-selected='true'],
+.refResult:hover {
+  background: #ffffff12;
+}
+.refResult img,
+.refResult .refIcon {
+  width: 51px;
+  height: 34px;
+  border-radius: 5px;
+  object-fit: cover;
+}
+.refText {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.refText b {
+  font-weight: 510;
+  font-size: 13px;
+}
+.refText small,
+.emptyMatch {
+  font-size: 11.5px;
+  color: #aaaab3;
+}
+.emptyMatch {
+  padding: 12px;
+}
+@media (max-width: 920px) {
+  #chatToggle span {
+    display: none;
+  }
+  #composeBox {
+    flex: 1;
+  }
+  #composeBox:has(.refChip) {
+    flex-wrap: wrap;
+  }
+  #mentions {
+    order: -1;
+    max-width: 100%;
+    flex-basis: 100%;
+  }
+  #composer {
+    padding: 8px;
+    gap: 3px;
+  }
+}
+@media (max-width: 820px) {
+  #composer {
+    position: sticky;
+    bottom: 0;
+    order: 6;
+    margin-top: auto;
+  }
+}
+@media (max-width: 550px) {
+  #give span {
+    display: none;
+  }
+  #give {
+    padding: 0 8px;
+  }
+  #shutChat {
+    padding-inline: 2px;
+  }
+  #ask {
+    font-size: 12px;
+  }
 }

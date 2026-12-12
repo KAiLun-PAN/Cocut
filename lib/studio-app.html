@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>可剪 Cocut</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        background: #151517;
+        color: #eee;
+        font:
+          14px system-ui,
+          sans-serif;
+      }
+      body {
+        margin: 0;
+      }
+      iframe {
+        width: 100%;
+        height: 100dvh;
+        border: 0;
+        display: block;
+      }
+      main {
+        height: 100dvh;
+        display: grid;
+        place-content: center;
+        text-align: center;
+        gap: 14px;
+      }
+      h1 {
+        font-size: 19px;
+        margin: 0;
+      }
+      p {
+        color: #b1b1b8;
+        max-width: 24em;
+        line-height: 1.7;
+        margin: 0 20px;
+      }
+      button {
+        border: 1px solid #ffffff2b;
+        border-radius: 9px;
+        background: #27272b;
+        color: white;
+        padding: 8px 16px;
+        justify-self: center;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="waiting">
+      <h1>可剪 Cocut</h1>
+      <p id="info">正在连接本机剪辑台…</p>
+      <button id="external" hidden>在浏览器打开</button>
+    </main>
+    <script>
+      // MCP Apps JSON-RPC handshake. Never treat an ordinary browser parent as an
+      // OpenAI host. Only issue a draft request after affirmative capability negotiation.
+      const waiting = document.getElementById('waiting'),
+        info = document.getElementById('info'),
+        external = document.getElementById('external')
+      const pending = new Map()
+      let counter = 0,
+        hostOrigin,
+        hostCaps,
+        frame,
+        port,
+        timer,
+        studio,
+        ready = false,
+        current = [],
+        queue = Promise.resolve()
+      function send(msg) {
+        parent.postMessage(
+          { jsonrpc: '2.0', ...msg },
+          hostOrigin && hostOrigin !== 'null' ? hostOrigin : '*'
+        )
+      }
+      function call(method, params) {
+        return new Promise((resolve, reject) => {
+          const id = ++counter
+          const timeout = setTimeout(() => {
+            pending.delete(id)
+            reject(Error('Host unavailable'))
+          }, 8000)
+          pending.set(id, { resolve, reject, timeout })
+          send({ id, method, params })
+        })
+      }
+      function fail(message) {
+        if (ready) {
+          port?.postMessage({ type: 'error', message })
+          return
+        }
+        info.textContent = message
+        waiting.hidden = false
+        if (frame) frame.hidden = true
+        external.hidden = !studio
+      }
+      external.onclick = () =>
+        call('ui/open-link', { url: studio }).catch(() => fail('请在桌面端允许访问本机剪辑台。'))
+      function refKey(item) {
+        try {
+          const x = JSON.parse(item.text).cocut
+          return x.cue != null
+            ? 'caption/' + x.cue + '-' + x.at
+            : x.clip
+              ? 'clip/' + x.clip
+              : 'asset/' + x.asset
+        } catch {
+          return null
+        }
+      }
+      function update(content) {
+        if (!hostCaps?.updateModelContext?.text && !hostCaps?.experimental?.['openai/modelContext']) return
+        current = content
+        return call('ui/update-model-context', { content })
+      }
+      async function action(data) {
+        if (data.type === 'ready') {
+          ready = true
+          port.postMessage({ type: 'capabilities', pin: !!hostCaps?.experimental?.['openai/message'] })
+          clearTimeout(timer)
+          waiting.hidden = true
+          frame.hidden = false
+          return
+        }
+        const { type, content } = data
+        if (
+          !Array.isArray(content) ||
+          content.length > 8 ||
+          content.some((x) => x?.type !== 'text' || !refKey(x))
+        )
+          return
+        if (type === 'context') {
+          await update(content)
+        } else if (type === 'pin' && content.length) {
+          if (!hostCaps?.experimental?.['openai/message']) {
+            fail('当前宿主支持跟随选区时，可在对话中直接提问。未发送任何内容。')
+            return
+          }
+          if (current.length) await update([])
+          try {
+            const result = await call('ui/message', {
+              role: 'user',
+              content,
+              _meta: { 'openai/message': { target: 'active', send: false } },
+            })
+            if (result?.isError) throw Error('Draft not accepted')
+            port.postMessage({ type: 'pinned' })
+          } catch {
+            fail('请检查当前对话草稿，未自动重试。')
+          }
+        }
+      }
+      function open(result) {
+        const source = new URL(result._meta['cocut/frame'])
+        const link = new URL(result._meta['cocut/studio'])
+        if (
+          !/^http:\/\/127\.0\.0\.1:\d+$/.test(source.origin) ||
+          source.origin !== link.origin ||
+          !/^\/[a-f0-9]{36}\/embed-[a-f0-9]{36}\.html$/.test(source.pathname)
+        )
+          throw Error('Invalid editor')
+        if (frame?.src === source.href) return
+        studio = link.href
+        ready = false
+        port?.close()
+        frame?.remove()
+        frame = document.createElement('iframe')
+        frame.hidden = true
+        frame.title = '可剪时间线'
+        frame.referrerPolicy = 'no-referrer'
+        frame.src = source.href
+        frame.onload = () => {
+          const channel = new MessageChannel()
+          port?.close()
+          port = channel.port1
+          port.onmessage = (event) => {
+            queue = queue
+              .then(() => action(event.data))
+              .catch(() => fail('宿主没有接受选区，可在对话里用 @ 搜索可剪。'))
+          }
+          frame.contentWindow.postMessage('cocut:connect', source.origin, [channel.port2])
+        }
+        document.body.append(frame)
+        clearTimeout(timer)
+        timer = setTimeout(() => {
+          if (!ready) fail('未连接到剪辑台。请检查插件的本机网络权限，或在浏览器打开。')
+        }, 8500)
+      }
+      window.addEventListener('message', (event) => {
+        if (
+          event.source !== parent ||
+          event.data?.jsonrpc !== '2.0' ||
+          (hostOrigin && hostOrigin !== event.origin)
+        )
+          return
+        const { method, params, id, error, result } = event.data
+        if (!method && pending.has(id)) {
+          const entry = pending.get(id)
+          clearTimeout(entry.timeout)
+          pending.delete(id)
+          if (!hostOrigin) hostOrigin = event.origin
+          if (error) entry.reject(Error('Host rejected request'))
+          else entry.resolve(result)
+          return
+        }
+        if (!hostCaps) return
+        if (method === 'ui/notifications/tool-result') {
+          try {
+            open(params)
+          } catch {
+            fail('剪辑台暂时不可用。请重新打开可剪。')
+          }
+        } else if (
+          method === 'ui/notifications/host-context-changed' &&
+          Object.hasOwn(params, 'openai/modelContext')
+        ) {
+          const context = params['openai/modelContext']
+          if (!current.length || (context && !context.content)) return
+          const keys = (context?.content || []).map(refKey).filter(Boolean)
+          const kept = current.filter((x) => keys.includes(refKey(x)))
+          if (kept.length !== current.length) {
+            current = kept
+            port?.postMessage({ type: 'removed', keys })
+          }
+        } else if (method === 'ui/resource-teardown') {
+          port?.close()
+          clearTimeout(timer)
+          frame?.remove()
+          send({ id, result: {} })
+        }
+      })
+      call('ui/initialize', {
+        protocolVersion: '2026-01-26',
+        appInfo: { name: 'cocut', version: '1.0.0' },
+        appCapabilities: { availableDisplayModes: ['fullscreen'] },
+      })
+        .then((result) => {
+          hostCaps = result.hostCapabilities || {}
+          send({ method: 'ui/notifications/initialized', params: {} })
+        })
+        .catch(() => fail('请从支持 MCP Apps 的客户端打开可剪。'))
+    </script>
+  </body>
+</html>

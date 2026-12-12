@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="editor.css" />
     <link rel="stylesheet" href="surface.css" />
   </head>
-  <body>
+  <body class="properties">
     <svg style="display: none" xmlns="http://www.w3.org/2000/svg">
       <symbol id="cursor" viewBox="0 0 26 29">
         <path
@@ -70,15 +70,28 @@
       </button>
       <button id="project" class="plain" title="项目信息"><span id="name">可剪</span></button>
       <span class="spacer"></span>
+      <button
+        id="chatToggle"
+        class="plain"
+        aria-label="Codex 对话框"
+        title="在底部打开 Codex 对话框（⌘ J）"
+        aria-expanded="false"
+        aria-controls="composer"
+      >
+        <svg viewBox="0 0 24 24">
+          <path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-5 4v-4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z" />
+          <path d="M7 9h10m-10 4h6" /></svg
+        ><span>Codex</span>
+      </button>
       <button id="swarm" title="回放剪点、拖放和吸附" aria-label="协作剪辑">
         <svg><use href="#cursor" /></svg><span>协作剪辑</span>
       </button>
       <button
         id="panelToggle"
         class="plain iconBtn"
-        title="打开检查器 · 属性、剪点、字幕和动态"
+        title="显示或收起检查器"
         aria-label="检查器"
-        aria-pressed="false"
+        aria-pressed="true"
       >
         <svg viewBox="0 0 24 24">
           <rect x="2.5" y="4" width="19" height="16" rx="3" />
@@ -138,7 +151,6 @@
             <svg><use href="#plus" /></svg><span>拖入视频、图片或音频</span>
           </button>
           <div id="bank"></div>
-          <div id="chosen" hidden></div>
         </div>
         <button id="apply" disabled>应用修改</button>
       </aside>
@@ -333,6 +345,40 @@
         </div>
       </div>
     </section>
+    <footer id="composer" aria-label="Codex 草稿" hidden>
+      <form id="composeBox">
+        <button
+          type="button"
+          id="at"
+          class="plain"
+          title="引用素材、片段或字幕"
+          aria-label="引用素材、片段或字幕"
+          aria-controls="matches"
+          aria-expanded="false"
+        >
+          @
+        </button>
+        <div id="mentions" aria-live="polite" aria-label="已引用"></div>
+        <textarea
+          id="ask"
+          rows="1"
+          maxlength="2000"
+          aria-label="给 Codex 的要求"
+          placeholder="描述想怎么剪，输入 @ 引用素材"
+          aria-controls="matches"
+          aria-autocomplete="list"
+          autocomplete="off"
+        ></textarea>
+        <button id="give" type="submit" title="打开新的 Codex 草稿，由你确认发送" disabled>
+          <span>Codex 新草稿</span>
+          <svg viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12" /></svg>
+        </button>
+        <div id="matches" role="listbox" aria-label="选择引用" hidden></div>
+      </form>
+      <button id="shutChat" title="收起草稿" aria-label="收起草稿" class="plain">
+        <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+      </button>
+    </footer>
     <div id="pointers" aria-hidden="true"></div>
     <dialog id="settings">
       <h2>剪辑设置</h2>

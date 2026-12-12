@@ -181,47 +181,6 @@ body {
 .jobTag.failed i {
   display: none;
 }
-#chosen {
-  margin-top: 12px;
-  padding: 8px 10px;
-  background: #1f2931;
-  border: 1px solid #30414e;
-  border-radius: 6px;
-  color: #c7d5de;
-  font-size: 11px;
-}
-.selTop,
-.selMeta {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.selTop b,
-.selMeta button {
-  flex: none;
-  color: var(--active);
-  font-weight: 500;
-}
-.selTop button,
-.selMeta button {
-  padding: 0;
-}
-.selTop button {
-  font-size: 15px;
-}
-.selMeta {
-  margin-top: 6px;
-}
-.selName,
-.fileTag {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
-}
-.fileTag {
-  color: #a6b6c4;
-}
 #settings {
   margin-top: 13px;
   border-top: 1px solid var(--line);

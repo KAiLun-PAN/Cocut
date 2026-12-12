@@ -1,5 +1,6 @@
 import { storyboard } from './storyboard.js'
 import { captionsFor, combineDraft } from './changes.js'
+import { composer } from './composer.js'
 import { installContext } from './context.js'
 import { assetBin } from './library.js'
 import { timeline } from './timeline.js'
@@ -91,7 +92,8 @@ $('lanes').onclick = () => {
 document.addEventListener('keydown', (e) => {
   if (e.code === 'Escape') {
     menu(false)
-    if (!bin.isOpen()) panel(false)
+    if (!e.target.closest('textarea,input,select,dialog,#composer') && !bin.isOpen() && !state.selection)
+      panel(false)
   }
 })
 function tab(id) {
@@ -173,8 +175,27 @@ const bin = assetBin({
   stop,
   onDrag: (button, item) => editor.dragMaterial(button, item),
   onSelect: (item) => editor.chooseAsset(item),
+  onSelection: (ref, event) => chat.select(ref, event),
   onAdd: (item) => editor.add(item),
   update: (item) => editor.updated(item),
+})
+const readContext = () => ({
+  state,
+  draft,
+  dirty,
+  frame: Math.round(viewer.time() * (state.analysis?.meta.fps || 30)),
+})
+const chat = composer({
+  read: readContext,
+  bin,
+  api,
+  toast,
+  reveal(ref) {
+    if (ref.track) return seek('cut', ref.at / state.analysis.meta.fps)
+    const item = bin.getItem(ref.asset, ref.mediaRevision)
+    if (item?.revision) bin.view(item)
+    else toast('这份素材还在准备中')
+  },
 })
 const viewer = monitor(video, bin)
 const editor = timeline({
@@ -193,6 +214,7 @@ const editor = timeline({
       $('swarm').disabled = $('replay').disabled = false
       $('apply').disabled = true
     } else markDirty()
+    chat.refresh()
     prefs()
     decisions()
     captions()
@@ -209,6 +231,7 @@ const editor = timeline({
   seek,
 })
 function populate() {
+  chat.refresh()
   const a = state.analysis
   bin.draw()
   if (!a) return
@@ -604,6 +627,10 @@ function captions() {
       cue.text
     let remembered = false
     field.disabled = state.status === 'working'
+    field.onfocus = () => {
+      if (state.selection?.cue !== cue.id)
+        editor.chooseCaption(draft?.captions?.find((x) => x.id === cue.id))
+    }
     field.onblur = () => {
       remembered = false
     }
@@ -622,6 +649,7 @@ function captions() {
       viewer.reviseTitles(draft)
       row.classList.toggle('deleted', !draft.captions.some((c) => c.id === cue.id))
       markDirty()
+      chat.refresh()
       if (!viewer.active() || view !== 'cut') {
         const first = draft.captions.find((c) => c.id === cue.id)
         display('cut', first?.start ?? viewer.time())
@@ -782,7 +810,6 @@ $('apply').onclick = async () => {
     $('apply').disabled = true
     stop()
     video.pause()
-    panel(false)
     saving = true
     submitted = { id: state.id, version: state.version, opt: structuredClone(opt), draft }
     await api('render', { options: opt, version: state.version })
@@ -894,7 +921,6 @@ $('swarm').onclick = async () => {
   if (!state.edit) return
   stop()
   unlock()
-  panel(false)
   $('activity').scrollTop = 0
   $('zoom').value = 1
   $('tracks').style.width = '100%'
@@ -1084,7 +1110,6 @@ $('buildMontage').onclick = () => {
         project
       )
       dialog.close()
-      panel(false)
       history.replaceState(null, '', '?project=' + project)
       history.pushState(null, '', '?project=' + id)
       pinned = clientId = id
@@ -1180,7 +1205,6 @@ $('uploadForm').onsubmit = async (e) => {
     e.target.reset()
     $('guideLines').hidden = true
     $('noiseLabel').hidden = false
-    panel(false)
     load(clientId)
   } catch (e) {
     $('uploadMsg').textContent = e.message
@@ -1267,6 +1291,7 @@ async function load(id) {
       return
     }
     stop()
+    const changedProject = state.id !== value.id
     state = value
     clientId = value.id
     events = value.events
@@ -1283,6 +1308,8 @@ async function load(id) {
       submitted = undefined
     }
     refresh()
+    if (changedProject && value.selection && document.body.classList.contains('properties'))
+      tab(value.selection.cue != null ? 'script' : 'inspector')
     if (dirty) markDirty()
   } catch (e) {
     toast(e.message)
@@ -1329,9 +1356,4 @@ channel.onerror = () => {
 crew()
 load(pinned)
 
-installContext(() => ({
-  state,
-  draft,
-  dirty,
-  frame: Math.round(viewer.time() * (state.analysis?.meta.fps || 30)),
-}))
+installContext(() => ({ ...readContext(), references: chat.references() }))

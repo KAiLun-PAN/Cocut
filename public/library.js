@@ -7,7 +7,20 @@ const el = (parent, tag, cls, text) => {
   parent.append(e)
   return e
 }
-export function assetBin({ get, api, q, seek, clock, toast, onSelect, onAdd, onDrag, stop, update }) {
+export function assetBin({
+  get,
+  api,
+  q,
+  seek,
+  clock,
+  toast,
+  onSelect,
+  onSelection,
+  onAdd,
+  onDrag,
+  stop,
+  update,
+}) {
   const bin = $('bank'),
     preview = $('assetViewer'),
     body = $('assetBody'),
@@ -40,8 +53,7 @@ export function assetBin({ get, api, q, seek, clock, toast, onSelect, onAdd, onD
       all().find((t) => t.id === id),
       revision
     )
-  let active = null,
-    selectionWrite = Promise.resolve()
+  let active = null
   function highlight() {
     const { selection } = get()
     for (const card of bin.children) {
@@ -49,48 +61,11 @@ export function assetBin({ get, api, q, seek, clock, toast, onSelect, onAdd, onD
       card.classList.toggle('picked', on)
       card.querySelector('.assetTile')?.setAttribute('aria-pressed', on)
     }
-    const info = $('chosen')
-    const item = getItem(selection?.asset)
-    info.replaceChildren()
-    info.hidden = !item
-    if (!item) return
-    const row = el(info, 'div', 'selTop')
-    el(row, 'b', '', '已选中')
-    el(row, 'span', 'selName', item.name).title = item.name
-    const close = el(row, 'button', 'plain', '×')
-    close.title = '取消选择'
-    close.onclick = () => {
-      hide()
-      choose(null)
-      onSelect(null)
-    }
-    const details = el(info, 'div', 'selMeta')
-    if (item.codeName) el(details, 'span', 'fileTag', '</> ' + item.codeName)
-    else
-      el(details, 'span', 'fileTag', item.main ? '主片' : item.origin === 'local' ? '本地素材' : '关联素材')
-    const copy = el(details, 'button', 'plain', '复制给 Codex')
-    copy.title = '复制当前项目、素材和片段编号，粘贴到对话'
-    copy.onclick = async () => {
-      const text =
-        '用可剪读取这个素材的当前版本和源码关联。项目 ' +
-        get().id +
-        '，素材 ' +
-        item.id +
-        (selection.clip ? '，片段 ' + selection.clip : '') +
-        '。'
-      try {
-        await navigator.clipboard.writeText(text)
-        toast('已复制素材引用，粘贴到 Codex 即可')
-      } catch {
-        toast('可告诉 Codex 读取可剪当前选中素材')
-      }
-    }
   }
-  function choose(ref) {
+  function choose(ref, event) {
     get().selection = ref
+    onSelection(ref, event)
     highlight()
-    const id = get().id
-    selectionWrite = selectionWrite.then(() => api('selection', ref, id)).catch((e) => toast(e.message))
   }
   function hide() {
     preview.hidden = true
@@ -175,8 +150,8 @@ export function assetBin({ get, api, q, seek, clock, toast, onSelect, onAdd, onD
         if (!item.progress) progress.className = 'indeterminate'
       }
       el(card, 'div', 'mediaName', item.name).title = item.name
-      button.onclick = () => {
-        choose({ asset: item.id })
+      button.onclick = (event) => {
+        choose({ asset: item.id }, event)
         onSelect(item)
         if (item.revision) view(item)
         else toast(item.message || '素材还在生成，完成后会自动显示')
@@ -206,6 +181,7 @@ export function assetBin({ get, api, q, seek, clock, toast, onSelect, onAdd, onD
     if (old) items[items.indexOf(old)] = e
     else items.push(e)
     draw()
+    onSelection(undefined)
     if (changed) {
       if (active === e.id) view(e)
       update(e)
