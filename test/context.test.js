@@ -53,7 +53,8 @@ function session(t) {
     ...data,
     references: references(data)
       .filter((r) => pick.includes(r.key))
-      .map((r) => r.ref),
+      .map((r) => r.ref)
+      .concat(data.crops || []),
   })
   const history = []
   installContext(read, async (next, at, check) => {
@@ -319,6 +320,56 @@ function mainSession(t) {
     preview: async (fields) => q.call('preview', { previewKey: (await q.select()).previewKey, ...fields }),
   }
 }
+
+function attachCrops(data, ...crops) {
+  data.crops = crops.map(([area, at]) => ({ capture: randomUUID(), area, at }))
+  data.images = data.crops.map(({ capture }) => ({ capture, data: 'cGl4ZWxz' }))
+}
+
+test('a picture-in-picture preview stays on the picked frame, even if the playhead moved', async (t) => {
+  const { data, preview, pick } = mainSession(t)
+  pick(['clip/s0', 'clip/intro'])
+  attachCrops(data, ['cut', 10], ['cut', 30], ['review', 80])
+  data.frame = 99
+  await preview({
+    adjust: [{ id: 'intro', fit: 'pip', scale: 0.38, x: 0.93, y: 0.14 }],
+    primary: [{ id: 's0', gain: 0.8 }],
+  })
+  assert.equal(data.frame, 30)
+})
+
+test('move and slip a cropped overlay to follow the same image, clamping to the visible part', async (t) => {
+  const { data, preview, pick } = mainSession(t)
+  pick(['clip/intro'])
+  attachCrops(data, ['cut', 30])
+  await preview({ adjust: [{ id: 'intro', at: 50, from: 8 }] })
+  assert.equal(data.frame, 72)
+  attachCrops(data, ['cut', 72])
+  await preview({ adjust: [{ id: 'intro', frames: 12 }] })
+  assert.equal(data.frame, 61)
+})
+
+test('follow the cropped V1 source frame through earlier and local ripple trims', async (t) => {
+  const { data, preview } = mainSession(t)
+  attachCrops(data, ['cut', 204])
+  await preview({
+    primary: [
+      { id: 's0', trimEnd: 6 },
+      { id: 's1', trimStart: 2 },
+    ],
+  })
+  assert.equal(data.frame, 196)
+  attachCrops(data, ['cut', 1])
+  await preview({ primary: [{ id: 's0', trimStart: 7 }] })
+  assert.equal(data.frame, 0)
+})
+
+test('unrelated output crops, source and inspector shots leave preview focus on the edit', async (t) => {
+  const { data, preview } = mainSession(t)
+  attachCrops(data, ['cut', 20], ['source', 300], ['review', 300])
+  await preview({ primary: [{ id: 's1', gain: 0.76 }] })
+  assert.equal(data.frame, 186)
+})
 
 test('a live selection supports two V1 trims, a linked audio change and a new bin placement in one step', async (t) => {
   const { data, history, preview, pick, select } = mainSession(t)

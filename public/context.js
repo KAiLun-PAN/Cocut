@@ -394,6 +394,32 @@ function signature(data) {
     blocked,
   ])
 }
+// Follow the source frame under the most recent relevant crop, even after
+// ripple trims. A crop of another clip or a UI panel must not steal focus.
+function capturedFrame({ draft, references }, { adjust, primary, layers, spans, subtitles, added }) {
+  for (let i = references.length - 1; i >= 0; i--) {
+    const { capture, area, at } = references[i]
+    if (!capture || area !== 'cut' || !Number.isSafeInteger(at) || at < 0 || at >= draft.frames) continue
+    const active = (clip) => clip.at <= at && at < clip.at + (clip.frames ?? clip.to - clip.from)
+    const follow = (old, next) => {
+      const offset = at - old.at + old.from - next.from
+      return next.at + Math.max(0, Math.min(offset, (next.frames ?? next.to - next.from) - 1))
+    }
+    const overlay = draft.layers?.find(
+      (c) => c.track.startsWith('v') && active(c) && adjust.some((a) => a.id === c.id)
+    )
+    if (overlay)
+      return follow(
+        overlay,
+        layers.find((c) => c.id === overlay.id)
+      )
+    const index = draft.spans.findIndex(active)
+    if (index >= 0 && (primary.some((p) => p.id === spans[index].id) || subtitles.some(active)))
+      return follow(draft.spans[index], spans[index])
+    if (added.some(active)) return at
+  }
+}
+
 export function installContext(read, preview, onRead) {
   const context = globalThis.document?.modelContext || globalThis.navigator?.modelContext
   const handlers = {}
@@ -620,10 +646,12 @@ export function installContext(read, preview, onRead) {
         const rows = selectedCaptions(data)
         const edits = corrections(rows, captions)
         if (!cuts && !changed.length && !edits.length) throw Error('片段和字幕没有变化')
-        let first = rows.find((row) => edits.some((edit) => edit.cue === row.cue))
+        const fps = data.state.analysis.meta.fps
+        const spans = cuts ? primarySpans(cuts, fps) : data.draft.spans
+        const subtitles = rows.filter((row) => edits.some((edit) => edit.cue === row.cue))
+        let first = subtitles[0]
         if (cuts && edits.length) {
-          const fps = data.state.analysis.meta.fps
-          const after = captionsFor(data.state.analysis, primarySpans(cuts, fps), data.options)
+          const after = captionsFor(data.state.analysis, spans, data.options)
           if (
             edits.some(
               (e) =>
@@ -636,12 +664,14 @@ export function installContext(read, preview, onRead) {
             fps
           )
         }
-        const at = first
-          ? first.at + Math.floor(first.frames / 2)
-          : Math.min(
-              ...changed.map((c) => c.at),
-              ...media.primary.filter((c) => primary.some((x) => x.id === c.id)).map((c) => c.at)
-            )
+        const at =
+          capturedFrame(data, { adjust, primary, layers, spans, subtitles, added }) ??
+          (first
+            ? first.at + Math.floor(first.frames / 2)
+            : Math.min(
+                ...changed.map((c) => c.at),
+                ...spans.filter((c) => primary.some((x) => x.id === c.id)).map((c) => c.at)
+              ))
         await preview({ layers, primary: cuts, captions: edits, editorRequest: gate?.request }, at, check)
         const result = read()
         return {
