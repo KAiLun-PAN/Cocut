@@ -6,6 +6,14 @@ An open-source, local-first video editor for speech and scenic montages. Preview
 
 The sample replay reconstructs 45 recorded editing operations in 15.75 seconds. The cursor paths adapt to the visible editor, with up to 28 pointers on a wide display. See the project log for actual task and model activity. Run `node scripts/preview.js` to regenerate the GIF, cover and 60 fps MP4.
 
+## Ask your agent to install Cocut
+
+Open a dedicated media project in your agent and paste this request.
+
+> Install Cocut MCP for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.13.0/INSTALL.md. Restrict media to this project, enable selection follow here where supported, verify with the bundled demo and open the editor.
+
+[Install and remove](INSTALL.md) · [Watch a 15-second edit across four selections](https://github.com/KAiLun-PAN/Cocut/releases/download/v0.13.0/Cocut-0.13.0-selection.mp4)
+
 ## Try the sample
 
 With Node.js 22.14+ and npm, run the command below and open the private loopback URL printed by the CLI. The interface currently uses Chinese. **协作剪辑** replays actual edit operations, **原片** opens the source, **成片** shows the result and **导出** lists exports.
@@ -50,17 +58,20 @@ The three references stay highlighted. Undo all three changes with Cmd/Ctrl+Z, o
 npx -y github:KAiLun-PAN/Cocut studio --app
 ```
 
-Keep the terminal open. Ask Codex to open Cocut in the current thread, or open **可剪 Cocut** from Plugins to use the plugin’s own thread. You may need to restart Codex after the initial install. The fullscreen view, native composer, selection attachments and access to the local frame require host support. [Setup, diagnostics and removal](docs/mcp.md#codex-desktop-plugin).
+Keep the terminal open. Ask Codex to open Cocut in the current conversation, or open **可剪 Cocut** from Plugins to use the plugin’s own thread. A restart may be needed. Native fullscreen, attachment display and networking require client support.
 
-### MCP without the plugin
+### Register MCP
 
-To connect Codex to an existing Studio, install Cocut in a stable location. Run the following in a dedicated media folder with the Codex CLI available. Leave off the last `&& cocut studio` if Studio is already running in that folder.
+After installing the CLI, run one line from the media folder. The final command prints the JSON for other local clients.
 
-```sh
-npm install -g github:KAiLun-PAN/Cocut && cocut install codex --root "$PWD" --connect && cocut studio
-```
+~~~sh
+cocut install codex --root . --follow-workspace .
+cocut install claude --root . --follow-workspace .
+cocut install openclaw --root .
+cocut install stdio --root .
+~~~
 
-Reconnect Codex and ask it to open `swarm_studio`. Select a clip, subtitle or asset, then Shift-click to add another. Compatible desktop hosts support live context, explicit attachment to an unsent draft, and `@` search. In a browser, type `@` in the bottom bar or press Cmd/Ctrl+J to toggle it. **Codex 新草稿** requests a new local draft. To stay in an existing connected conversation, ask for `swarm_selection`. [Setup and host support](docs/mcp.md#share-a-running-studio).
+Reconnect your agent and open `swarm_studio`. Use Shift, Cmd, Ctrl or **多选** to select up to eight items. Click the count to review or remove them. Keep the conversation in the host. In clients with MCP Apps context support, a click updates the conversation. To keep an existing browser timeline, request `swarm_studio` with `follow=true` and choose **跟随本机选区** in the companion panel. In a plain MCP client, ask the agent to read `swarm_selection`. The optional `--follow-workspace .` installs a project submit hook. Review it in the host. Context added on submission may have no visible chip.
 
 The same MCP session can receive independent role patches concurrently. One coordinator validates locks, revision numbers, caption edges, and a source-to-output frame map. A verified export adds a new version. Use the [MCP guide](docs/mcp.md) or run `npm test` for an executable example. The optional local model mode makes one request for `--agents solo` or three concurrent requests for `--agents team`. A fourth request can select emphasis from eligible caption IDs in `studio` style. Multiple pointers visualize operations at a readable cadence. They do not count model calls or expose private reasoning.
 

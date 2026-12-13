@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { editCaption } from '../public/changes.js'
 import { installContext } from '../public/context.js'
 import { references } from '../public/references.js'
-import { resolveLayers } from '../public/multitrack.js'
+import { resolveLayers, primarySpans } from '../public/multitrack.js'
 
 function session(t) {
   const tools = new Map()
@@ -40,6 +40,7 @@ function session(t) {
   ]
   const data = {
     state,
+    selectionId: randomUUID(),
     options: { layers, edits: { 1: 'private correction' } },
     frame: 0,
     draft: { frames: 378, rate: '24/1', spans: [], layers },
@@ -56,14 +57,16 @@ function session(t) {
   })
   const history = []
   installContext(read, async (next, at, check) => {
-    const layers = resolveLayers(next.layers || data.draft.layers, assets, 378, 24)
+    const spans = next.primary ? primarySpans(next.primary, 24) : data.draft.spans
+    const frames = next.primary ? spans.reduce((n, x) => n + x.to - x.from, 0) : data.draft.frames
+    const layers = resolveLayers(next.layers || data.draft.layers, assets, frames, 24)
     before?.()
     check()
     history.push(data.draft)
     data.options = structuredClone({ ...data.options, layers })
     for (const { cue, text } of next.captions) editCaption(data.options, cue, text)
     const captions = data.draft.captions?.map((c) => ({ ...c, text: data.options.edits?.[c.id] ?? c.text }))
-    data.draft = { ...data.draft, layers, captions }
+    data.draft = { ...data.draft, spans, frames, layers, captions }
     data.dirty = true
     data.frame = at
   })
@@ -148,7 +151,11 @@ test('a browser ticket expires on selection, draft, material or project changes,
   data.state.selection = { asset: data.state.assets[1].id, clip: 'bell' }
   assert.equal((await select()).previewKey, undefined)
   pick(['asset/' + data.state.assets[1].id])
-  assert.equal((await select()).previewKey, undefined)
+  const bin = await select()
+  assert.equal(bin.bin[0].asset, data.state.assets[1].id)
+  assert.ok(bin.previewKey)
+  assert.deepEqual(bin.editable, [])
+  await assert.rejects(submit(bin.previewKey, change), /只能调整/)
   pick(['clip/bell'])
   data.blocked = true
   assert.equal((await select()).previewKey, undefined)
@@ -294,4 +301,110 @@ test('subtitle previews reject a stale text, invalid input or an unrelated edit 
   assert.equal(history.length, 0)
   assert.equal(data.options.edits[2], undefined)
   assert.equal(data.draft.layers[0].frames, 78)
+})
+
+function mainSession(t) {
+  const q = session(t)
+  q.data.draft.spans = primarySpans(
+    [
+      { id: 's0', from: 10, to: 196 },
+      { id: 's1', from: 200, to: 392 },
+    ],
+    24
+  )
+  q.data.draft.layers[1].follow = true
+  q.pick(['clip/s0', 'clip/s1'])
+  return {
+    ...q,
+    preview: async (fields) => q.call('preview', { previewKey: (await q.select()).previewKey, ...fields }),
+  }
+}
+
+test('a live selection supports two V1 trims, a linked audio change and a new bin placement in one step', async (t) => {
+  const { data, history, preview, pick, select } = mainSession(t)
+  const asset = data.state.assets[0].id
+  pick(['clip/s0', 'clip/s1', 'asset/' + asset])
+  const before = await select()
+  assert.deepEqual(
+    before.primary.map((c) => [c.id, c.from, c.at, c.frames]),
+    [
+      ['s0', 10, 0, 186],
+      ['s1', 200, 186, 192],
+    ]
+  )
+  assert.deepEqual(before.bin[0].tracks, ['v2', 'v3'])
+  const after = await preview({
+    primary: [
+      { id: 's0', trimEnd: 6 },
+      { id: 's1', trimStart: 2, gain: 0.65 },
+    ],
+    place: [{ asset, track: 'v3', at: 72, from: 20, frames: 24 }],
+  })
+  assert.equal(after.frames, 370)
+  assert.equal(history.length, 1)
+  assert.equal(after.dirty, true)
+  assert.deepEqual(
+    after.primary.map((c) => [c.at, c.from, c.frames, c.gain]),
+    [
+      [0, 10, 180, 1],
+      [180, 202, 190, 0.65],
+    ]
+  )
+  assert.equal(after.changed[0].id, 'bell')
+  assert.equal(after.changed[0].at, 283)
+  assert.equal(after.changed[1].track, 'v3')
+  assert.equal(after.changed[1].frames, 24)
+  assert.equal(data.draft.layers[2].at, 130)
+  assert.equal(history[0].layers.length, 3)
+  assert.equal(history[0].frames, 378)
+})
+
+test('main cuts protect unselected clips and attached layers, and older identifiers cannot target a different group', async (t) => {
+  const { data, pick, select, call, preview, history } = mainSession(t)
+  const asset = data.state.assets[0].id
+  pick(['clip/s1', 'asset/' + asset])
+  const before = await select()
+  data.selectionId = randomUUID()
+  await assert.rejects(call('selection', { selectionId: before.selectionId }), /引用已经变化/)
+  await assert.rejects(
+    call('preview', { previewKey: before.previewKey, primary: [{ id: 's1', trimStart: 1 }] }),
+    /已变化/
+  )
+  for (const edit of [
+    { id: 's0', trimEnd: 5 },
+    { id: 's1', trimEnd: 192 },
+    { id: 's1', trimStart: -1 },
+    { id: 's1', gain: 4 },
+    { id: 's1', gain: 1 },
+    { id: 's1', from: 1 },
+    { id: 's1', trimStart: 0.1 },
+    { id: 's1', trimStart: 110 },
+  ])
+    await assert.rejects(preview({ primary: [edit] }))
+  await assert.rejects(
+    preview({
+      primary: [
+        { id: 's1', gain: 0.8 },
+        { id: 's1', trimEnd: 2 },
+      ],
+    })
+  )
+  for (const item of [
+    { track: 'a2' },
+    { asset: randomUUID() },
+    { frames: 0 },
+    { at: 355 },
+    { from: 470 },
+    { at: 1.1 },
+    { id: 'x' },
+    { track: 'v2', at: 32 },
+  ])
+    await assert.rejects(
+      preview({
+        primary: [{ id: 's1', gain: 0.3 }],
+        place: [{ asset, track: 'v3', at: 16, frames: 36, ...item }],
+      })
+    )
+  assert.equal(history.length, 0)
+  assert.equal(data.dirty, false)
 })

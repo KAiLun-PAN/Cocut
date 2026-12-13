@@ -8,6 +8,14 @@
 
 24 秒样片剪成 5 段，加入片头、音乐和钟声。成片长 15.75 秒，共 378 帧。上图按保存的剪辑记录重绘，光标从素材缩略图拖到对应轨道。桌面回放最多显示 28 支光标，实际任务见项目记录。用 `node scripts/preview.js` 可以重建这张动图和 60 fps 的回放视频。
 
+## 让 Agent 安装
+
+先打开一个只放剪辑素材的项目，把下面这句话发给本机 Agent 即可。支持 Codex、Claude Code、新版 OpenClaw 和其他本机 stdio MCP 客户端。
+
+> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.13.0/INSTALL.md 给当前 Agent 安装可剪 MCP，素材只用当前目录。支持时启用本项目的选区跟随。用自带样片验证，打开剪辑台给我看。
+
+[安装与撤销](INSTALL.md) · [15 秒四项选区试剪对照](https://github.com/KAiLun-PAN/Cocut/releases/download/v0.13.0/Cocut-0.13.0-selection.mp4)
+
 ## 快速试用
 
 需要 Node.js 22.14 或更新版本及 npm。终端执行一行，打开输出的本机网址。首次运行需要下载依赖，基础剪辑不要求登录、模型或 API Key。
@@ -48,44 +56,30 @@ cocut studio wide.mp4 detail.mov end.webm --target 16
 
 ## 接入 Agent
 
-**先在示例里试一次。** 在时间线上点 V2 的片头，按住 Shift 再点 A3 的钟声。底部会显示两条引用，右侧检查器默认打开。也可以用 `@` 搜索素材、片段或字幕。
+选中素材、片段或字幕，在原来的对话里说怎么剪。按住 Shift、⌘ 或 Ctrl 加选，也可以打开 **多选** 逐个点，最多 8 项。点时间线上方的数量查看、定位或移除单项。右侧检查器默认打开。
 
-> 读一下可剪的两个引用，让钟声在片头结束前半秒响起。先给我看草稿。
+**试一次跨轨剪辑**　选中示例里的 V2 片头、A3 钟声和「光穿过薄雾」这句字幕。接着发出这条要求。
 
-在支持 WebMCP 的 Codex 内置浏览器中，当前对话可以读取选区，直接调整网页里的片段。示例的钟声会从 12.13 秒移到 2.75 秒。按 ⌘/Ctrl + Z 撤销，确认满意后点 **应用修改**。这条路径无需打开新对话。[查看支持范围](docs/studio.md#在浏览器中直接试剪)
+> 读取可剪选区，把片头缩到 2.5 秒，字幕改成「薄雾中，山脊泛蓝。」，钟声放在这句开始一秒后，音量调到 46%。先看草稿。
 
-**一起改字幕、片头和声音。** 在上面的选区里按住 Shift 再点「光穿过薄雾」这句字幕。时间线上三个引用都会亮起。试着在同一条对话里说下面这句话，整组修改可以一步撤销。
+整组修改一次撤销。可剪还支持主轨裁剪、音量调整、把选中素材放上新轨道和调整叠加层。确认后点 **应用修改**，另存为新版本。[图文说明](docs/studio.md#在浏览器中直接试剪)
 
-> 片头缩到 2.5 秒，字幕改成「薄雾中，山脊泛蓝。」，钟声在这句开始一秒后响起，音量调到 46%。先看草稿。
+| 使用方式 | 选区怎样进入对话 |
+| --- | --- |
+| 支持 MCP Apps 的客户端 | 在对话里请 Agent 调用 `swarm_studio`。宿主支持选区上下文时，点选会同步到对话。已有剪辑窗口时可请求 `follow=true`，在小面板点 **跟随本机选区** |
+| Codex、Claude Code 项目钩子 | 安装时选择开启。完成宿主要求的信任审核后，提交消息时附带本工作目录最近的选区编号和帧范围。不会自动发消息，发送前也可能看不到标签 |
+| 其他 MCP 或 WebMCP 客户端 | 在原对话说“读取可剪选区”，调用 `swarm_selection` 或 `cocut_selection`。支持资源选择的客户端还能选 `cocut://selection/current` |
 
-**在 Codex 里全屏剪辑（本地插件预览）**。先安装 Node.js 22.14+ 和支持本地插件的 Codex CLI。在只放了允许访问的素材的目录中执行一行。
+**手动注册 MCP**　安装 CLI 后，在素材目录选择一条。`--follow-workspace .` 可选。使用共享模式时，首个 MCP 连接启动剪辑台，同目录后续连接可以复用。安装后重新连接宿主。
 
-```sh
-npx -y github:KAiLun-PAN/Cocut studio --app
-```
+~~~sh
+cocut install codex --root . --follow-workspace .
+cocut install claude --root . --follow-workspace .
+cocut install openclaw --root .
+cocut install stdio --root .
+~~~
 
-命令会安装本机插件并启动剪辑台，同目录里已有新版剪辑台时会沿用它。保持终端运行。在 Codex 当前对话中请它“打开可剪剪辑台”，或从插件中打开 **可剪 Cocut**。前者沿用当前对话，后者使用插件自己的对话。安装后可能需要重新启动 Codex。全屏输入框、跟随选区和草稿附件依赖桌面端支持以及本机网络权限。[使用和自检](docs/studio.md#在-codex-里全屏剪辑)
-
-**只使用 MCP 连接已经打开的剪辑台**。在素材目录执行下面一行。首次注册后保持剪辑台运行，重新连接 Codex，再让它调用 `swarm_studio`。如果这个目录已运行 `cocut studio`，省去最后的 `&& cocut studio`。
-
-```sh
-npm install -g github:KAiLun-PAN/Cocut && cocut install codex --root "$PWD" --connect && cocut studio
-```
-
-在支持相应扩展的桌面宿主中，选区可跟随当前对话，也可以用 `@` 搜索。普通浏览器里的 **Codex 新草稿** 请求打开新对话，仍由你确认发送。也可以在已连接的对话中直接说 “读取可剪的引用”。[使用方法与兼容性](docs/studio.md#选中内容后向-codex-提问)
-
-**让宿主单独启动剪辑台**。下方注册方式和上方的共享模式任选一种。安装器会保留已有注册。
-
-在专门的素材目录运行。以下命令会通过已安装的宿主 CLI 注册持久的本机 MCP 服务。首次注册后重启宿主。
-
-```sh
-npm install -g github:KAiLun-PAN/Cocut && cocut install codex --root "$PWD"
-npm install -g github:KAiLun-PAN/Cocut && cocut install claude --root "$PWD"
-```
-
-试着对 Agent 说 “用可剪打开多轨样例（demo 和 multitrack 都设为 true），给我剪辑台链接。把我选中的片头改成清晨蓝色，重建它，把草稿给我看。”
-
-[工具和参数](docs/mcp.md) · [可选技能](skills/cocut/SKILL.md) · [七个角色并发提交的可执行测试](test/mcp.test.js)
+若只想连接已启动的剪辑台，加 `--connect`。要在 Codex 的插件菜单里打开，另有 [Codex 本机插件](docs/studio.md#在-codex-里全屏剪辑)。全屏、原生标签和应用权限取决于宿主。[MCP 接口和兼容说明](docs/mcp.md) · [Agent 操作指南](skills/cocut/SKILL.md)
 
 ## 怎么并行
 

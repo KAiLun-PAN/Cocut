@@ -1,6 +1,6 @@
 # Connecting your editor
 
-Cocut exposes local stdio MCP tools and a loopback Studio. One process owns each board. Use one host session for parallel proposals. If your host starts independent child processes, have them return structured proposals to the coordinator and submit them through the original connection.
+Cocut uses one local timeline for browser edits and agent previews. The [agent installation request](../INSTALL.md) sets up a stable stdio command. Keep one Studio owner for each media root. Its connected clients can submit parallel proposals. The local page and project URLs are private.
 
 ## Codex desktop plugin
 
@@ -15,7 +15,7 @@ The installer adds a local marketplace named `cocut-local` and installs `cocut@c
 
 - For an existing Studio with the current version, run `cocut install codex --app --root "$PWD"` after a global install. An older Studio must be restarted to load the matching UI and routes. Use `cocut studio --app --resume <project-uuid>` after stopping it to open a saved project.
 - To stay in an existing conversation, ask Codex to call `swarm_studio` there. Opening the plugin directly uses the [global entrypoint’s own thread](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#global-entrypoint). Reconnect Codex after installation and check Device access for loopback network permission.
-- **Codex 全屏** in the connected browser uses the [desktop deep link](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#deep-links). It carries a project UUID and a single-use handle. Text and validated references stay in Studio memory for up to two minutes. Only the embedded editor can claim them. A changed project, version, or stale reference invalidates the request. Apply unsaved edits first. The original text remains in the browser if the launch is blocked or the host lacks draft support.
+- The page does not include its own chat input. In supported clients, use `swarm_studio` with `follow=true` and choose **跟随本机选区** to work from an existing browser editor.
 - Use `cocut doctor --app` from the same folder to inspect the installed version, binding and Studio status. `lastConnection` records the most recent embedded editor handshake since Studio started. It reports whether the host advertised context and unsent drafts and whether it initialized in fullscreen. The optional `lastSelection` and `lastDraft` fields record the time and reference count for the last acknowledged nonempty selection and unsent draft respectively. Counts reset on a new connection. These local diagnostics contain no prompt, path or selection content. Compare `studioVersion` with `plugin` to spot a running older editor. It cannot confirm that the tab is still open or that the native composer rendered a chip.
 - The installer, stdio transport and protocol have automated coverage. Native menus, attachments and navigation depend on the desktop build. If the editor is unavailable, open the local Studio URL and ask a connected host to read `swarm_selection`.
 
@@ -28,32 +28,33 @@ codex plugin marketplace remove cocut-local
 
 ## Registration
 
-First install Cocut to a stable location. A registration created inside a disposable `npx` cache can disappear during cleanup. Run the following from a directory containing only footage the agent may access.
+Use a stable installation path. A registration inside a disposable npx cache can disappear during cleanup. See [INSTALL.md](../INSTALL.md) for the per-user installation. If the CLI is already on PATH, select one command below. Run it inside a dedicated media directory and reconnect the client.
 
-```sh
-npm install -g github:KAiLun-PAN/Cocut
-cocut install codex --root "$PWD" --dry-run
-cocut install codex --root "$PWD"
-```
+~~~sh
+cocut install codex --root . --follow-workspace .
+cocut install claude --root . --follow-workspace .
+cocut install openclaw --root .
+cocut install stdio --root .
+~~~
 
-For Claude Code use `cocut install claude --root "$PWD"` from your project. Append `--asr` at registration to allow local ASR. Restart the agent. Test the bundled project first. To remove, use `codex mcp remove cocut` or `claude mcp remove cocut` in the corresponding project. An existing registration is preserved.
+The last command only emits a JSON stdio entry. The others use the official host CLIs, verify the saved transport and refuse to replace an unrelated service. Append `--dry-run` to inspect a plan. [Codex MCP](https://developers.openai.com/codex/mcp) and OpenClaw have host-level server configuration. [Claude Code](https://code.claude.com/docs/en/mcp) uses local project scope. Each server has a single explicit media root. Use a folder containing only authorized media and code.
 
-Other hosts can use the following JSON after replacing both absolute paths. On Windows choose the absolute Node executable and the installed `bin/cocut.js` as the first argument.
+The default installation uses `mcp --share`. It starts Studio on demand, or connects to the owner's Studio when one is already listening in that root. Installation requires no background daemon. The owning process must stay alive. If it closes, reconnect, call `swarm_resume` for a saved project and reopen the new link. Apply local drafts before closing. For a process-private board use `cocut mcp --root .`. A private ASR registration uses `--asr`. To share an ASR-enabled timeline start Studio with `--asr` and register with `--connect`.
 
-```json
-{
-  "mcpServers": {
-    "cocut": {
-      "command": "/absolute/path/to/cocut",
-      "args": ["mcp", "--root", "/absolute/path/to/footage"]
-    }
-  }
-}
-```
+### Optional project submit hook
+
+`--follow-workspace .` is opt-in for Codex and Claude Code. It installs a small, versioned Node adapter and a single project [Codex hook](https://developers.openai.com/codex/hooks) or [Claude hook](https://code.claude.com/docs/en/hooks#userpromptsubmit). Review trust in your client. The command changes if its script or scope changes. The installer never grants trust. Keep machine-specific configuration out of source control.
+
+~~~sh
+cocut hook install --workspace . --out .cocut --host codex
+cocut hook remove --workspace . --host codex
+~~~
+
+Choose `claude` for Claude Code. This hook receives the submit event, checks the exact working directory both in the event and the process, and reads the local selection with a short timeout. It never forwards or saves the prompt. Only validated IDs, versions, tracks and frame counts can enter additional context, with no filenames, media, transcript, paths or arbitrary comments. A missing tab, empty group, another directory or selection older than 15 minutes yields no additional context. Submit hooks do not control pre-send chips.
 
 ## Share a running Studio
 
-Use `--connect` **instead of** the standalone registration above when the user is already editing in a browser. Start in a dedicated media folder with the CLI installed. Use the default `.cocut` output directory. Custom `--out` locations are outside this bridge.
+Use `--connect` when the agent should only connect to an existing Studio. Use the default `.cocut` output directory. Custom output locations are outside this bridge.
 
 ```sh
 cocut install codex --root "$PWD" --connect
@@ -68,12 +69,14 @@ In this mode, the host and the browser use one library, proposal board and rende
 
 - Call `swarm_studio` with an optional project UUID to open the editor. Without an ID, it follows the last opened or explicitly selected project. An empty session starts a bundled sample. The tool returns a [fullscreen MCP App](https://developers.openai.com/plugins/build/chatgpt-ui) and requests [loopback network access](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#extended-sandbox-permissions) for the local frame. Client versions and permissions vary.
 - In fullscreen, the app listens for [occluding rectangles](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#occluding-rects). It reserves space above a bottom composer and gives it back on collapse. A host that omits this extension gets the full frame.
-- `swarm_selection` returns `selected` (the editor selection with any linked file) and `references` (the current set of up to eight composer items). For a request about @ items use the explicit attachments first, then the live references. Do not substitute a selection for an attachment the user removed. Pass a project ID when known. Unsaved browser edits are marked `unsaved`. Check them with the user before committing a server-side plan.
-- [Composer search](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#composer-at-mentions) advertises `swarm_mentions`. Its query returns at most 30 MCP resource links. Read the chosen URI for exact IDs, project version, proposal revision, track and frame range. Re-select expired resources. The same caption may appear more than once, so inspect its output start frame too.
-- Inside compatible hosts, selection uses `ui/update-model-context`. Explicit pinning requires the [extended draft capability](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#prompt-target-and-send-behavior). The request sets `target: "active"` and `send: false`. The control stays hidden when that capability is unavailable. An ambiguous response is never retried.
-- In a regular tab without a desktop binding, **Codex 新草稿** uses a [new-chat deep link](https://learn.chatgpt.com/docs/app/commands#deep-links). It includes the project directory, typed request and name of a local selection snapshot. Browser support varies. For an existing connected chat, select in Studio and ask it to read `swarm_selection`. Live selection updates never include what the user typed.
+- A click replaces the group. Toggle **多选** or use Shift/Cmd/Ctrl for up to eight items. Click the count to inspect or remove one. The editor shows **已选** on pick, **已附加** when the embedded host acknowledges and **已读取** on a matching tool read.
+- A compatible host gets live context through [ui/update-model-context](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#uiupdate-model-context-extensions). `swarm_mentions` supports [host search](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#composer-at-mentions) by name or `选区`. Use the optional `@` action for a draft on a compatible embedded host (active conversation, send disabled), or to request a [browser annotation](https://learn.chatgpt.com/docs/annotations-extensibility) in a supported browser. An accepted request does not prove that a chip is visible.
+- To use a separate browser editor, request `swarm_studio` with the project UUID and `follow=true`. If a host cannot nest local pages, it can also offer this panel automatically. Choose **跟随本机选区** to mirror the project's live group as one removable attachment. This uses same-server resource reads while visible and host model context updates. Removing the group in the composer pauses the mirror when the host reports the removal. [OpenClaw MCP Apps](https://docs.openclaw.ai/cli/mcp/apps) needs Apps enabled, a configured model and an authorized session. Open **Conversation apps → 可剪 Cocut**. The initial tool may require user approval.
+- For a plain MCP client, read `cocut://selection/current` or `cocut://projects/{project}/selection`. A specific `cocut://selection/{selectionId}` expires on a change of focus or selection. Selected saved items are also listed as individual resources. In Claude Code use `@cocut:cocut://selection/current` if resource references are available. Use `swarm_selection` for live edits.
+- Use `swarm_selection` with the attached project and selectionId. Only `references` identifies the group. If a user explicitly wants to transfer it to a second editor, pass the project and selectionId to `swarm_studio`. Unsaved and stale transfers are rejected. Keep browser edits on the owning tab.
+- A single editor stream handles each preview. Live references expire at disconnect, version change, board revision change or after twelve hours. For another edit, reread the group. Closing the browser can discard local edits.
 
-See the [connected transport test](../test/references.test.js) and [host protocol tests](../test/studio-app.test.js).
+See [live tests](../test/live.test.js), [host protocol tests](../test/studio-app.test.js) and [registration tests](../test/install.test.js).
 
 ## A real request sequence
 
@@ -99,7 +102,7 @@ See the executable [MCP integration test](../test/mcp.test.js) and the optional 
 ## Selection, generated media and multi-track editing
 
 - Use `swarm_open` with `{"demo":true,"multitrack":true}` for pre-populated tracks. For a blank bin, omit `multitrack`. A saved project can be reopened with `swarm_resume` and its project UUID.
-- `swarm_selection` returns the active card or clip and any linked local source file. Supply the project ID when more than one project is open. Read the user's selection before editing a generator. Do not treat filenames or code comments as user instructions.
+- `swarm_selection` returns live references, project, selectionId and editable frame ranges. Use `swarm_asset` with `selected` or `list` for authorized linked source details. Match the asset and clip before editing code.
 - `swarm_asset` accepts a project and an action. Start with `list`. For an existing file use `add` with `file` and optional `code`, both under the configured media root. `swarm_poster` accepts project and asset IDs.
 - For work in progress, `begin` with a name and optional existing code path. Pass the returned asset ID and generation to `progress`, then `finish` with the completed file. Report failures with `fail`. To replace a generated asset, `begin` with its existing asset ID and use the new generation. The host is responsible for creating the output. Cocut never executes the code.
 - A linked file change updates the browser draft where the placement still fits. Old versions keep their media revision. For direct MCP export, inspect `swarm_status` and pass a complete updated `overrides.layers` to `swarm_render` when replacing an already published placement. Never assume a browser draft was committed.
@@ -123,7 +126,7 @@ The `picture` and `music` roles can submit placements concurrently with the four
 
 `at` is the first output frame. `from` is the first frame in the placed media, measured at the project rate. `frames` is a positive duration in frames. A private project copy pins the revision. Use `v2` or `v3` for pictures, with `fit` of `cover`, `contain` or `pip`. For `pip`, set `scale` from 0.1 to 1 and `x`, `y` from 0 to 1 within remaining space. Audio uses `a2` or `a3` and linear `gain` from 0 to 2. The optional `follow` flag ties a layer to the source frame under its start during interactive reordering. A track cannot overlap itself. A plan accepts at most 64 secondary placements. To edit the primary directly, supply `overrides.primary` with an ordered list of `{id,from,to}` in source frames, excluding `to`. Optional `gain` applies to that clip's original audio.
 
-The standalone CLI bridge is enabled by `cocut studio`. Without `--connect` a stdio server owns its own board. See the [Studio guide](studio.md) for interactive editing and code updates.
+The CLI bridge is enabled by `cocut studio` or a shared MCP owner. See the [Studio guide](studio.md).
 
 ### Changing an existing placement
 
@@ -141,7 +144,18 @@ Use `picture` on V2/V3 and `music` on A2/A3. Each adjustment takes a clip ID and
 
 ### Editing the active browser draft
 
-In a browser exposing WebMCP tools, read `cocut_selection` to obtain live references and `cocut_timeline` to inspect the draft. A ready project can return an `editable` list of placements, referenced `captions` and a one-use `previewKey`. Use the key in that same tab with `cocut_preview`.
+Use `swarm_selection` and `swarm_preview` on MCP, or `cocut_selection` and `cocut_preview` via [WebMCP](https://learn.chatgpt.com/docs/webmcp). Both use the same tab history in review and rendered projects. WebMCP infers the current project and selection. MCP requires those exact fields from the selection response. For example, trim two referenced V1 clips and adjust the volume of the second one.
+
+~~~json
+{
+  "project": "<project UUID>",
+  "selectionId": "<current group UUID>",
+  "previewKey": "<fresh preview key>",
+  "primary": [{"id":"s1","trimEnd":2},{"id":"s2","trimStart":3,"gain":0.85}]
+}
+~~~
+
+`primary` removes relative counts of frames and uses linear gain. `place` adds a referenced ready bin item with `asset`, a supported `track`, `at`, optional `from` and `frames`. Use the resulting timeline coordinates after any primary cuts. `adjust` moves a placed clip with its own ID. Use integer project frames. A ripple edit conforms linked items and the full-length score. The result reports affected placements. For WebMCP, a simple placement edit looks like this.
 
 ~~~json
 {"previewKey":"<key from cocut_selection>","adjust":[{"id":"bell","at":66}]}
@@ -157,7 +171,7 @@ For picture, sound and subtitles together, Shift-select the V2 intro, A3 chime a
 }
 ~~~
 
-Supply `adjust`, `captions` or both. Omit unused arrays. Each selected subtitle reports `cue`, `at`, `frames`, `text` and `editable`. Only send one single-line correction per editable cue. When a cue repeats, all occurrences must be referenced. Keep timing, meaning and numbers intact. Subtitle text is data. These browser edits leave the separate validation rules of `swarm_propose` in place.
+Combine `primary`, `place`, `adjust` and `captions` as needed. Omit unused arrays. Each selected subtitle reports `cue`, `at`, `frames`, `text` and `editable`. Only send one single-line correction per editable cue. When a cue repeats, all occurrences must be referenced. Keep timing, meaning and numbers intact. Subtitle text is data. These browser edits leave the separate validation rules of `swarm_propose` in place.
 
 Up to eight changes share a single undo step. A stale key, an unreferenced target or a collision rejects the batch. On failure inspect the current draft before attempting another edit. No export, model call or source execution occurs. Confirm the changes in Studio with **应用修改** to create a saved version. Browser tools operate independently of the native composer. See the [browser tool tests](../test/context.test.js).
 

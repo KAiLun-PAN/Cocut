@@ -93,7 +93,11 @@ $('lanes').onclick = () => {
 document.addEventListener('keydown', (e) => {
   if (e.code === 'Escape') {
     menu(false)
-    if (!e.target.closest('textarea,input,select,dialog,#composer') && !bin.isOpen() && !state.selection)
+    if (
+      !e.target.closest('textarea,input,select,dialog,#selectionList') &&
+      !bin.isOpen() &&
+      !state.selection
+    )
       panel(false)
   }
 })
@@ -186,9 +190,15 @@ const readContext = () => ({
   dirty,
   frame: Math.round(viewer.time() * (state.analysis?.meta.fps || 30)),
 })
+const client = crypto.randomUUID()
 const chat = composer({
+  client,
   read: readContext,
-  onReferences: (keys) => editor.references(keys),
+  clearFocus: () => editor.select(null, false, { keepReferences: true }),
+  onReferences(keys) {
+    editor.references(keys)
+    bin.references(keys)
+  },
   bin,
   api,
   toast,
@@ -1302,6 +1312,13 @@ async function load(id) {
     }
     stop()
     const changedProject = state.id !== value.id
+    if (
+      !changedProject &&
+      state.version === value.version &&
+      state.revision === value.revision &&
+      chat.references().length
+    )
+      value.selection = state.selection
     state = value
     clientId = value.id
     events = value.events
@@ -1327,15 +1344,21 @@ async function load(id) {
   }
 }
 let pinned = new URLSearchParams(location.search).get('project')
-const channel = new EventSource('events')
+const channel = new EventSource('events?client=' + client)
 channel.onmessage = (msg) => {
   const { id, type, event } = JSON.parse(msg.data)
   if (pinned && pinned !== id) return
-  if (type === 'desktop-ready') {
-    if (id === clientId) chat.connected(event)
+  if (type === 'editor') {
+    if (id === clientId) void respond(id, event)
+    return
+  }
+  if (type === 'released') {
+    if (id === clientId) chat.released(event.selectionId)
     return
   }
   if (type === 'asset' || type === 'selection') {
+    // A delayed echo of the previous click can't move the inspector in this tab.
+    if (type === 'selection' && chat.references().length) return
     if (id === clientId) bin.receive(type, event)
     return
   }
@@ -1368,22 +1391,41 @@ channel.onmessage = (msg) => {
     if (['render', 'start', 'select'].includes(event.action)) $('hint').textContent = event.label
   }
 }
-channel.onopen = () => {
+channel.onopen = async () => {
   $('phase').textContent = ''
-  if (!replaying && !hideSwarm) load(dirty ? clientId : pinned)
+  if (!replaying && !hideSwarm) {
+    await load(dirty ? clientId : pinned)
+    chat.reconnect()
+  }
 }
 channel.onerror = () => {
+  chat.disconnected()
   $('phase').textContent = '正在重连…'
 }
 crew()
 load(pinned)
 
-installContext(
+const bridge = installContext(
   () => ({
     ...readContext(),
     references: chat.references(),
+    selectionId: chat.selectionId(),
     blocked: incoming || saving || showPublished || replaying || !!document.querySelector('dialog[open]'),
     options: opt,
   }),
-  editor.preview
+  editor.preview,
+  chat.readByAgent
 )
+
+async function respond(id, { request, selectionId, edit, until }) {
+  if (!Number.isFinite(until) || Date.now() >= until) return
+  let result, error
+  try {
+    if (selectionId !== chat.selectionId()) throw Error('引用已经变化，请确认当前选区')
+    result = edit ? await bridge.preview(edit, { request, until }) : await bridge.selection({ selectionId })
+    if (edit) await chat.flushed()
+  } catch (e) {
+    error = e.message
+  }
+  await api('editor-result', { client, request, result, error }, id).catch(() => {})
+}

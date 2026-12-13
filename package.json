@@ -1,6 +1,6 @@
 {
   "name": "@kailun-pan/cocut",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "A local-first, observable parallel video editor and MCP server",
   "license": "MIT",
   "type": "module",
@@ -17,6 +17,7 @@
     "skills",
     "examples",
     "README.md",
+    "INSTALL.md",
     "LICENSE",
     "NOTICE.md",
     "third_party"

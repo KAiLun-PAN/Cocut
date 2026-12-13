@@ -1,0 +1,92 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { mkdtemp, realpath, readdir, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { tmpdir } from 'node:os'
+import { installMcp } from '../lib/install.js'
+import { studioStatus } from '../lib/desktop.js'
+
+async function folder(t) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'cocut media space ')))
+  t.after(() => rm(root, { force: true, recursive: true }))
+  return root
+}
+
+test('the same scoped stdio server can be registered by different clients without using a shell', async (t) => {
+  const root = await folder(t)
+  const {
+    mcpServers: { cocut },
+  } = await installMcp('stdio', { root })
+  assert.deepEqual(cocut.args.slice(1), ['mcp', '--root', root, '--share'])
+  for (const host of ['codex', 'claude', 'openclaw']) {
+    const plan = await installMcp(host, {
+      root,
+      dryRun: true,
+      follow: host === 'openclaw' ? undefined : root,
+    })
+    assert.deepEqual(plan.command.slice(0, 3), [host, 'mcp', 'add'])
+    assert.ok(plan.command.includes('cocut'))
+    if (host === 'openclaw') assert.ok(plan.command.includes('--arg=' + root))
+    else assert.deepEqual(plan.command.slice(-6), [cocut.command, ...cocut.args])
+    if (host === 'claude') assert.ok(plan.command.includes('local'))
+  }
+  assert.deepEqual(await readdir(root), [])
+  await assert.rejects(installMcp('bad', { root, dryRun: true }))
+  await assert.rejects(installMcp('codex', { root: '', dryRun: true }))
+  await assert.rejects(installMcp('openclaw', { root, follow: root, dryRun: true }))
+  await assert.rejects(installMcp('codex', { root, follow: root, asr: true, dryRun: true }))
+  const output = await installMcp('stdio', { root, connect: true })
+  assert.equal(output.mcpServers.cocut.args.at(-1), '--connect')
+})
+
+test(
+  'two cold MCP clients share a single studio without a daemon, project scan or model',
+  { timeout: 45000 },
+  async (t) => {
+    const root = await folder(t)
+    const {
+      mcpServers: { cocut },
+    } = await installMcp('stdio', { root })
+    const clients = [1, 2].map((i) => new Client({ name: 'client-' + i, version: '1' }))
+    try {
+      await Promise.all(clients.map((c) => c.connect(new StdioClientTransport(cocut))))
+      assert.ok((await studioStatus(root)).studio)
+      assert.deepEqual(await readdir(join(root, '.cocut')), ['studio.json'])
+      const list = await Promise.all(
+        clients.map(async (c) => (await c.listTools()).tools.map((x) => x.name))
+      )
+      assert.deepEqual(list[0], list[1])
+      assert.ok(list[0].includes('swarm_preview'))
+      const open = await clients[0].callTool({
+        name: 'swarm_open',
+        arguments: { demo: true, multitrack: true },
+      })
+      assert.ok(!open.isError, open.content[0].text)
+      const { project, studio } = JSON.parse(open.content[0].text)
+      const view = await clients[1].callTool({ name: 'swarm_studio', arguments: { project } })
+      assert.equal(view.structuredContent.project, project)
+      assert.equal(view._meta['cocut/studio'], studio)
+      const done = await clients[1].callTool({ name: 'swarm_status', arguments: { project, wait: true } })
+      const status = JSON.parse(done.content[0].text)
+      assert.equal(status.status, 'review')
+      assert.equal(status.version, 0)
+      assert.equal(status.output, undefined)
+      const run = (...args) =>
+        promisify(execFile)(cocut.command, [cocut.args[0], 'studio', ...args], { cwd: root, timeout: 8000 })
+      const reused = await run('--root', '.', '--out', '.cocut')
+      assert.ok(reused.stdout.includes(studio))
+      await assert.rejects(run('--port', '12345'), /already running/)
+      assert.equal(
+        (await clients[0].callTool({ name: 'swarm_studio', arguments: {} })).structuredContent.project,
+        project
+      )
+    } finally {
+      await Promise.all(clients.map((c) => c.close()))
+    }
+    assert.equal((await studioStatus(root)).studio, false)
+  }
+)

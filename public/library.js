@@ -53,13 +53,16 @@ export function assetBin({
       all().find((t) => t.id === id),
       revision
     )
-  let active = null
+  let active = null,
+    referenced = new Set()
   function highlight() {
     const { selection } = get()
     for (const card of bin.children) {
       const on = selection?.asset === card.dataset.asset
-      card.classList.toggle('picked', on)
-      card.querySelector('.assetTile')?.setAttribute('aria-pressed', on)
+      const attached = referenced.has('asset/' + card.dataset.asset)
+      card.classList.toggle('picked', on && !referenced.size)
+      card.classList.toggle('referenced', attached)
+      card.querySelector('.assetTile')?.setAttribute('aria-pressed', String(attached))
     }
   }
   function choose(ref, event) {
@@ -112,6 +115,11 @@ export function assetBin({
       const card = el(bin, 'div', 'assetCard ' + item.origin)
       card.dataset.asset = item.id
       const button = el(card, 'button', 'assetTile')
+      button.setAttribute('oai-annotatable', '素材 · ' + item.name)
+      button.setAttribute(
+        'oai-annotation-metadata',
+        JSON.stringify({ project: get().id, asset: item.id, mediaRevision: item.revision })
+      )
       button.title = item.name + ' · 点击预览' + (item.revision && !item.main ? '，拖动至时间线' : '')
       button.setAttribute('aria-label', item.name + ' 素材预览')
       if (item.revision) {
@@ -238,6 +246,10 @@ export function assetBin({
     else toast('把本地文件拖入左侧素材库')
   })
   return {
+    references(keys) {
+      referenced = new Set(keys)
+      highlight()
+    },
     draw,
     choose,
     highlight,

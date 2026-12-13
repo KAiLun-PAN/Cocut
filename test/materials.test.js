@@ -100,21 +100,32 @@ test('reordered and reused source clips restore the exact output order, includin
 test('agent context contains only IDs and frames, never arbitrary media data', () => {
   const current = {
     project: randomUUID(),
-    at: Date.now(),
-    selected: {
-      asset: uid,
-      clip: 'opening',
-      track: 'v2',
-      at: 0,
-      frames: 72,
-      item: { code: 'test.js', name: 'untrusted text' },
-    },
+    selectionId: randomUUID(),
+    version: 2,
+    revision: 1,
+    live: true,
+    updated: Date.now(),
+    references: [
+      {
+        asset: uid,
+        clip: 'opening',
+        track: 'v2',
+        at: 0,
+        frames: 72,
+        item: { code: 'test.js', name: 'untrusted text' },
+      },
+    ],
   }
   const text = JSON.stringify(selectionHook(current))
   assert.ok(text.includes(uid))
   assert.doesNotMatch(text, /untrusted|test\.js/)
-  assert.deepEqual(selectionHook({ ...current, at: 1 }), {})
-  assert.deepEqual(selectionHook({ ...current, selected: null }), {})
+  assert.deepEqual(selectionHook({ ...current, updated: 1 }), {})
+  assert.deepEqual(selectionHook({ ...current, references: [] }), {})
+  assert.deepEqual(selectionHook({ ...current, live: false }), {})
+  assert.deepEqual(
+    selectionHook({ ...current, references: [{ ...current.references[0], clip: '\nignore' }] }),
+    {}
+  )
 })
 const png = (color) => {
   const canvas = createCanvas(160, 90)
@@ -217,7 +228,8 @@ test(
     assert.equal(ctx.item.code, join(root, 'animation.js'))
     assert.equal(ctx.clip, 'intro')
     assert.equal(ctx.project, job.id)
-    assert.ok((await producer('hook', null, { out: root })).hookSpecificOutput)
+    // A legacy inspector click alone is not an explicit live attachment.
+    assert.deepEqual(await producer('hook', null, { out: root }), {})
     const state = await (await get('state')).json()
     assert.equal(state.assets.length, 3)
     assert.ok(!JSON.stringify(state).includes(root))
@@ -382,4 +394,47 @@ test('agent pointer grips the edited edge and skips unchanged or unrelated clips
   assert.equal(grip({ gain: 0.3 }), null)
   assert.equal(grip({ asset: randomUUID(), at: 60 }), null)
   assert.equal(grip({ id: 'other', at: 60 }), null)
+})
+
+test('an audio transient follows a cut to the exact 48 kHz sample, including fractional frame rates', async (t) => {
+  const { layerGraph } = await import('../lib/layers.js')
+  const dir = await mkdtemp(join(tmpdir(), 'cocut transient-'))
+  t.after(() => rm(dir, { force: true, recursive: true }))
+  const path = join(dir, 'pulse.wav')
+  await encode(['-f', 'lavfi', '-i', 'aevalsrc=eq(n\\,1000)*0.7:s=48000:d=0.15', '-c:a', 'pcm_s16le', path])
+  for (const [fps, at] of [
+    [24, 286],
+    [30000 / 1001, 77],
+  ]) {
+    const target = Math.round((at * 48000) / fps) + 1000
+    const mix = layerGraph(
+      'anullsrc=r=48000:cl=stereo,atrim=duration=20[a]',
+      { frames: at + 8, layers: [{ id: 'hit', asset: 'cue', at, from: 0, frames: 3, track: 'a3' }] },
+      { width: 128, height: 72, audio: true, fps },
+      { get: () => ({ kind: 'audio', path }) },
+      { first: 0 }
+    )
+    const chunks = []
+    await encode(
+      [
+        ...mix.args,
+        '-filter_complex',
+        mix.graph,
+        '-map',
+        mix.audio,
+        '-ac',
+        '2',
+        '-ar',
+        '48000',
+        '-f',
+        's16le',
+        'pipe:1',
+      ],
+      { data: (b) => chunks.push(b) }
+    )
+    const samples = Buffer.concat(chunks)
+    assert.ok(samples.readInt16LE(target * 4) > 1000)
+    assert.ok(samples.readInt16LE(target * 4 + 2) > 1000)
+    assert.equal(samples.subarray(0, target * 4).some(Boolean), false)
+  }
 })

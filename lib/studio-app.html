@@ -47,6 +47,38 @@
         padding: 8px 16px;
         justify-self: center;
       }
+      button {
+        cursor: pointer;
+      }
+      #follow {
+        background: #c4dafa;
+        color: #17191d;
+        font-weight: 600;
+      }
+      #follow[aria-pressed='true'] {
+        background: transparent;
+        color: inherit;
+      }
+      #picks {
+        margin: 0 auto;
+        padding: 0;
+        list-style: none;
+        max-width: min(330px, 85vw);
+        text-align: left;
+      }
+      #picks:empty {
+        display: none;
+      }
+      #picks li {
+        padding: 9px 12px;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        overflow: hidden;
+        font-size: 13px;
+        background: #ffffff0e;
+        border-radius: 6px;
+        margin: 4px 0;
+      }
       [hidden] {
         display: none !important;
       }
@@ -56,6 +88,8 @@
     <main id="waiting">
       <h1>可剪 Cocut</h1>
       <p id="info">正在连接本机剪辑台…</p>
+      <ul id="picks" aria-label="本机选区"></ul>
+      <button id="follow" hidden aria-pressed="false">跟随本机选区</button>
       <button id="external" hidden>在浏览器打开</button>
     </main>
     <script>
@@ -64,6 +98,8 @@
       const waiting = document.getElementById('waiting'),
         info = document.getElementById('info'),
         external = document.getElementById('external')
+      const follow = document.getElementById('follow'),
+        picks = document.getElementById('picks')
       const pending = new Map(),
         updates = new Set()
       let counter = 0,
@@ -153,6 +189,125 @@
       }
       external.onclick = () =>
         call('ui/open-link', { url: studio }).catch(() => fail('请在桌面端允许访问本机剪辑台。'))
+      // Some MCP hosts can read same-server resources but cannot nest a
+      // loopback iframe. An explicit opt-in mirrors this project's live group.
+      // One removable chip keeps the host and the referenced group atomic.
+      let watching, wake, attached, project
+      const canUpdate = () =>
+        !!(hostCaps?.updateModelContext?.text || hostCaps?.experimental?.['openai/modelContext'])
+      function endFollow() {
+        clearTimeout(wake)
+        watching = undefined
+        attached = undefined
+        follow.textContent = '跟随本机选区'
+        follow.setAttribute('aria-pressed', 'false')
+        picks.replaceChildren()
+      }
+      async function mirror(run) {
+        if (!run || watching !== run) return
+        try {
+          if (!document.hidden) {
+            const uri = 'cocut://projects/' + project + '/selection'
+            const data = await call('resources/read', { uri })
+            if (watching !== run) return
+            const value = JSON.parse(data.contents.find((x) => x.uri === uri).text)
+            const refs =
+              value.project === project && value.live && value.selectionId ? value.references : []
+            if (!Array.isArray(refs) || refs.length > 8) throw Error('Unexpected selection')
+            const key = refs.length ? value.selectionId : null
+            if (attached !== key) {
+              if (key || attached) {
+                const content = key
+                  ? [
+                      {
+                        type: 'text',
+                        text: JSON.stringify({
+                          project,
+                          selectionId: key,
+                          references: refs.map(
+                            ({
+                              asset,
+                              clip,
+                              track,
+                              at,
+                              frames,
+                              from,
+                              cue,
+                              mediaRevision,
+                              revision,
+                              version,
+                            }) => ({
+                              asset,
+                              clip,
+                              track,
+                              at,
+                              frames,
+                              from,
+                              cue,
+                              mediaRevision,
+                              revision,
+                              version,
+                            })
+                          ),
+                        }),
+                        _meta: {
+                          'openai/title': '可剪 · 已选 ' + refs.length + ' 项',
+                          'openai/description': '当前工程选区',
+                        },
+                      },
+                    ]
+                  : []
+                const write = queue.then(async () => {
+                  if (watching !== run) return
+                  await update(content)
+                  if (watching !== run && content.length) await update([])
+                })
+                queue = write.catch(() => {})
+                await write
+                if (watching !== run) return
+              }
+              attached = key
+              picks.replaceChildren()
+              for (const r of refs) {
+                const row = document.createElement('li')
+                const label = r.cue != null ? '字幕 ' + r.cue : r.name
+                row.textContent = r.track
+                  ? r.track.toUpperCase() + ' · ' + label + '　' + r.at + ' – ' + (r.at + r.frames) + ' 帧'
+                  : '素材 · ' + label
+                picks.append(row)
+              }
+              info.textContent = key
+                ? '已附加 ' + refs.length + ' 项 · 在对话里说怎么剪'
+                : '在本机剪辑台选中素材、片段或字幕'
+            }
+          }
+          wake = setTimeout(() => mirror(run), 1400)
+        } catch {
+          if (watching !== run) return
+          const clear = !!attached
+          endFollow()
+          if (clear) await update([]).catch(() => {})
+          info.textContent = '跟随已停止。请检查对话里的引用，或让 Agent 读取当前选区。'
+        }
+      }
+      follow.onclick = async () => {
+        if (ready) return
+        if (watching) {
+          const clear = !!attached
+          endFollow()
+          info.textContent = '已停止跟随'
+          if (clear) await update([]).catch(() => (info.textContent = '请在对话中移除旧引用。'))
+          return
+        }
+        // This user chose the local tab after the embed timed out. A late
+        // iframe must not steal focus or turn its grouped chip into a draft.
+        detachFrame()
+        follow.textContent = '停止跟随'
+        follow.setAttribute('aria-pressed', 'true')
+        info.textContent = '正在读取本机选区…'
+        watching = {}
+        await mirror(watching)
+      }
       function refKey(item) {
         try {
           const x = JSON.parse(item.text).cocut
@@ -179,17 +334,35 @@
         if (content.length > 8 || content.some((x) => x?.type !== 'text' || !refKey(x))) return
         remember(context?.updateId)
         if (!ready) {
+          if (watching && attached && !content.length) {
+            endFollow()
+            info.textContent = '对话已清除引用，跟随已暂停。'
+          }
           current = content
           return
         }
         if (!current.length || content.length >= current.length) return
         const previous = current.map((item) => item.text)
-        if (content.some((item) => !previous.includes(item.text))) return
-        current = content
+        // Hosts can reserialize just the reference on removal. Preserve all
+        // frame ranges, media revisions and any supplied group identifier.
+        const retained = content.map((item) => {
+          const next = JSON.parse(item.text)
+          return current.find((old) => {
+            const before = JSON.parse(old.text)
+            if (next.selectionId !== undefined && next.selectionId !== before.selectionId) return false
+            if (Object.keys(next).some((k) => k !== 'cocut' && k !== 'selectionId')) return false
+            return (
+              Object.keys(next.cocut).length === Object.keys(before.cocut).length &&
+              Object.entries(next.cocut).every(([k, v]) => before.cocut[k] === v)
+            )
+          })
+        })
+        if (retained.some((x) => !x) || new Set(retained).size !== retained.length) return
+        current = retained
         port.postMessage({ type: 'removed', keys: content.map(refKey), previous })
       }
       async function update(content) {
-        if (!hostCaps?.updateModelContext?.text && !hostCaps?.experimental?.['openai/modelContext']) return
+        if (!canUpdate()) return
         const result = await call('ui/update-model-context', { content })
         if (result?.isError) throw Error('Selection not accepted')
         remember(result?._meta?.['openai/modelContext']?.updateId)
@@ -203,13 +376,17 @@
           port.postMessage({
             type: 'capabilities',
             pin: !!hostCaps?.experimental?.['openai/message'],
-            context: !!(
-              hostCaps?.updateModelContext?.text || hostCaps?.experimental?.['openai/modelContext']
-            ),
+            context: canUpdate(),
             fullscreen,
           })
           if (current.length && !requested) {
-            port.postMessage({ type: 'restore', refs: current.map((x) => JSON.parse(x.text).cocut) })
+            const blocks = current.map((x) => JSON.parse(x.text))
+            const selectionId = blocks[0].selectionId
+            port.postMessage({
+              type: 'restore',
+              refs: blocks.map((x) => x.cocut),
+              ...(selectionId && blocks.every((x) => x.selectionId === selectionId) ? { selectionId } : {}),
+            })
           }
           deliverOpen()
           clearTimeout(timer)
@@ -228,7 +405,12 @@
           return
         if (type === 'context') {
           if ((await update(content)) && sender === port && content.length)
-            sender.postMessage({ type: 'accepted', kind: 'selection', count: content.length })
+            sender.postMessage({
+              type: 'accepted',
+              kind: 'selection',
+              count: content.length,
+              ...(data.selectionId ? { selectionId: data.selectionId } : {}),
+            })
         } else if (type === 'pin' && (content.length || note.trim())) {
           if (!hostCaps?.experimental?.['openai/message']) {
             fail('当前宿主支持跟随选区时，可在对话中直接提问。未发送任何内容。')
@@ -244,12 +426,27 @@
             })
             if (result?.isError) throw Error('Draft not accepted')
             if (sender !== port) return
-            sender.postMessage({ type: 'accepted', kind: 'draft', count: content.length })
+            sender.postMessage({
+              type: 'accepted',
+              kind: 'draft',
+              count: content.length,
+              ...(data.selectionId ? { selectionId: data.selectionId } : {}),
+            })
             sender.postMessage({ type: 'pinned' })
           } catch {
             if (sender === port) fail('请检查当前对话草稿，未自动重试。', type)
           }
         }
+      }
+      function detachFrame() {
+        clearTimeout(timer)
+        port?.close()
+        if (frame) {
+          frame.onload = null
+          frame.remove()
+        }
+        port = frame = undefined
+        ready = false
       }
       function open(result) {
         const source = new URL(result._meta['cocut/frame'])
@@ -261,14 +458,25 @@
         )
           throw Error('Invalid editor')
         if (requested) {
+          source.searchParams.delete('selectionId')
           source.searchParams.set('project', requested.project)
           link.searchParams.set('project', requested.project)
         }
-        if (frame?.src === source.href) return
+        const followOnly = result._meta['cocut/follow'] === true && !requested
+        if (!followOnly && frame?.src === source.href) return
+        if (watching) {
+          const clear = !!attached
+          endFollow()
+          if (clear) {
+            current = []
+            queue = queue.then(() => update([])).catch(() => fail('请在对话中移除旧引用。'))
+          }
+        }
+        follow.hidden = true
+        project = source.searchParams.get('project')
         studio = link.href
-        ready = false
-        port?.close()
-        frame?.remove()
+        detachFrame()
+        if (followOnly) return offerFollow()
         frame = document.createElement('iframe')
         frame.hidden = true
         frame.title = '可剪时间线'
@@ -290,10 +498,19 @@
           frame.contentWindow.postMessage('cocut:connect', source.origin, [channel.port2])
         }
         document.body.append(frame)
-        clearTimeout(timer)
-        timer = setTimeout(() => {
-          if (!ready) fail('未连接到剪辑台。请检查插件的本机网络权限，或在浏览器打开。')
-        }, 8500)
+        timer = setTimeout(offerFollow, 4000)
+      }
+      function offerFollow() {
+        if (ready) return
+        if (
+          /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(project) &&
+          !requested &&
+          hostCaps?.serverResources &&
+          canUpdate()
+        ) {
+          follow.hidden = false
+          fail('在本机剪辑台选片段，开启跟随后可在这里直接对话。')
+        } else fail('请在本机剪辑台选中片段，在对话里让 Agent 读取可剪选区。')
       }
       window.addEventListener('message', (event) => {
         if (
@@ -323,11 +540,8 @@
           fitHost(params)
           if (Object.hasOwn(params, 'openai/modelContext')) changed(params['openai/modelContext'])
         } else if (method === 'ui/resource-teardown') {
-          port?.close()
-          port = undefined
-          ready = false
-          clearTimeout(timer)
-          frame?.remove()
+          if (watching) endFollow()
+          detachFrame()
           send({ id, result: {} })
         }
       })

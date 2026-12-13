@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util'
 import { resolve, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { mkdir, readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
@@ -26,12 +25,14 @@ const help = `可剪 Cocut · local video editor
                      [--mode speech|montage|manual] [--target seconds]
                      [--plan options.json] [--out directory] [--serial]
                      [--agents team|solo] [--brief "..."]
-  cocut mcp --root media-directory [--asr | --connect]
-  cocut install codex --app --root media-directory [--dry-run]
-  cocut install codex|claude --root media-directory [--asr | --connect] [--dry-run]
+  cocut mcp --root media-directory [--asr | --connect | --share]
+  cocut install codex --app --root media-directory [--follow-workspace directory] [--dry-run]
+  cocut install codex|claude|openclaw|stdio --root media-directory [--asr | --connect] [--dry-run]
+    Add --follow-workspace directory to opt into a project hook for Codex or Claude Code.
   cocut asset begin|progress|finish|fail|add|list|timeline|place [--name ... --asset id --code file --file file --progress 50 --out .cocut]
   cocut selected [--out .cocut]
-  cocut hook [--out .cocut]
+  cocut hook [--out .cocut] [--workspace directory]
+  cocut hook install|remove --workspace directory [--out .cocut] [--host codex|claude] [--dry-run]
   cocut doctor
 Model mode uses a local chat completions server only. See README for environment variables.
 --asr uses uv and faster-whisper, with an optional first-run model download.
@@ -54,8 +55,12 @@ async function main() {
       trim: bool,
       'script-captions': bool,
       root: string,
+      workspace: string,
+      host: string,
+      'follow-workspace': string,
       resume: string,
       connect: bool,
+      share: bool,
       app: bool,
       from: string,
       duration: string,
@@ -91,6 +96,14 @@ async function main() {
     console.log(help)
     return
   }
+  if (v.workspace !== undefined && command !== 'hook') throw Error('Use --workspace only with cocut hook')
+  if (v.share && (command !== 'mcp' || v.connect || v.asr))
+    throw Error('Use --share only with cocut mcp --root')
+  if (
+    v['follow-workspace'] !== undefined &&
+    (!(command === 'install' || (command === 'studio' && v.app)) || !v['follow-workspace'].trim())
+  )
+    throw Error('Choose a workspace directory with install or studio --app')
   if (v.app && command === 'doctor') {
     const { desktopStatus } = await import('../lib/desktop.js')
     console.log(JSON.stringify(await desktopStatus(v.root || process.cwd()), null, 2))
@@ -100,7 +113,7 @@ async function main() {
     if (command !== 'install' || file !== 'codex' || rest.length || v.asr)
       throw Error('Use cocut install codex --app --root /path/to/studio')
     const { installDesktop } = await import('../lib/desktop.js')
-    console.log(JSON.stringify(await installDesktop(v.root, v['dry-run']), null, 2))
+    console.log(JSON.stringify(await installDesktop(v.root, v['dry-run'], v['follow-workspace']), null, 2))
     return
   }
   if (v.connect && (v.asr || !['mcp', 'install'].includes(command)))
@@ -130,25 +143,51 @@ async function main() {
   }
   const mediaRoot = resolve(v.root || process.cwd())
   const root = resolve(v.out || (v.app ? join(mediaRoot, '.cocut') : '.cocut'))
-  async function prepareDesktop() {
-    if (!v.app) return false
+  async function useExistingStudio() {
+    if (command !== 'studio') return false
     const { installDesktop, studioStatus } = await import('../lib/desktop.js')
-    if (root !== join(mediaRoot, '.cocut'))
+    if (root !== join(mediaRoot, '.cocut')) {
+      if (!v.app) return false
       throw Error('The local plugin connects to <media-directory>/.cocut')
-    if (v['dry-run']) {
-      console.log(JSON.stringify(await installDesktop(mediaRoot, true), null, 2))
+    }
+    if (v.app && v['dry-run']) {
+      console.log(JSON.stringify(await installDesktop(mediaRoot, true, v['follow-workspace']), null, 2))
       return true
     }
     const { studio: running, studioVersion, legacy } = await studioStatus(mediaRoot)
     if (legacy)
       throw Error(
-        'An older Studio is running in this directory. Save your edits and restart it to use --app.'
+        'An older Studio is running in this directory. Save your edits and restart it to use this version.'
       )
     if (running && (file || v.resume || v.port))
       throw Error(
         'Studio is already running here. Import the clip in the existing window or stop that Studio first.'
       )
-    const result = await installDesktop(mediaRoot)
+    if (!v.app) {
+      if (!running) return false
+      if (Object.keys(v).some((k) => !['root', 'out'].includes(k)))
+        throw Error('Studio is already running. Use the existing editor or choose another --out directory.')
+      // A new Agent installation may have already opened this same directory.
+      // Reuse its project and loopback key, even if it has yet to open a clip.
+      const { studioRpc, studioTarget } = await import('../lib/studio-link.mjs')
+      const { url } = await studioTarget(mediaRoot)
+      const result = await studioRpc(mediaRoot, {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'swarm_studio', arguments: {} },
+      })
+      const id = result?.result?.structuredContent?.project
+      if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id))
+        throw Error('A Studio is already running. Request swarm_studio from the connected Agent.')
+      console.log('Project  ' + id + '\n可剪 Cocut Studio  ' + url + '?project=' + id)
+      return true
+    }
+    const result = await installDesktop(mediaRoot, false, v['follow-workspace'])
+    if (result.followWorkspace)
+      console.log(
+        '选区跟随范围为 ' + result.followWorkspace + '。请在 Codex 的 Hooks 设置中查看并决定是否信任。'
+      )
     console.log('可剪 Cocut  ' + result.appUri)
     console.log('打开 Codex 中的可剪插件。如果插件尚未出现，重新连接 Codex。')
     if (running) {
@@ -178,7 +217,7 @@ async function main() {
       music: v.music,
       aspect: v.aspect,
     })
-    if (await prepareDesktop()) return
+    if (await useExistingStudio()) return
     const app = await studio({
       root,
       mediaRoot,
@@ -222,6 +261,19 @@ async function main() {
   if (v.aspect) throw Error('--aspect requires multiple videos')
   if (rest.length) throw Error('Too many arguments')
   if (['asset', 'selected', 'hook'].includes(command)) {
+    if (command === 'hook' && file) {
+      if (!['install', 'remove'].includes(file)) throw Error('Choose hook install or hook remove')
+      const { configureFollow } = await import('../lib/follow.js')
+      const result = await configureFollow({
+        workspace: v.workspace,
+        directory: root,
+        host: v.host,
+        dryRun: v['dry-run'],
+        remove: file === 'remove',
+      })
+      console.log(JSON.stringify(result, null, 2))
+      return
+    }
     const { producer } = await import('../lib/producer.js')
     const response = await producer(command, file, v)
     if (response !== undefined) console.log(JSON.stringify(response, null, 2))
@@ -248,42 +300,21 @@ async function main() {
       return connectStudio(v.root)
     }
     const { runMcp } = await import('../lib/mcp.js')
-    return runMcp(v.root, v.asr)
+    return runMcp(v.root, v.asr, v.share)
   }
   if (command === 'install') {
-    if (!v.root || !['codex', 'claude'].includes(file))
-      throw Error('Specify install codex|claude --root /path/to/footage')
-    const args = [
-      'mcp',
-      'add',
-      ...(file === 'claude' ? ['--transport', 'stdio', '--scope', 'local'] : []),
-      'cocut',
-      '--',
-      process.execPath,
-      fileURLToPath(import.meta.url),
-      'mcp',
-      '--root',
-      resolve(v.root),
-      ...(v.asr ? ['--asr'] : []),
-      ...(v.connect ? ['--connect'] : []),
-    ]
-    if (v['dry-run']) {
-      console.log(JSON.stringify([file, ...args]))
-      return
-    }
-    const { stat } = await import('node:fs/promises')
-    if (!(await stat(resolve(v.root))).isDirectory()) throw Error('Expected media directory')
-    const exec = (a, stdio = 'pipe') => spawnSync(file, a, { stdio, windowsHide: true })
-    const current = exec(['mcp', 'get', 'cocut'])
-    if (current.error) throw current.error
-    if (current.status === 0) throw Error('cocut already registered. Inspect it before replacing.')
-    const r = exec(args, 'inherit')
-    if (r.error || r.status !== 0 || exec(['mcp', 'get', 'cocut']).status !== 0)
-      throw r.error || Error('Could not verify MCP registration')
+    if (
+      rest.length ||
+      Object.keys(v).some((k) => !['root', 'connect', 'asr', 'dry-run', 'follow-workspace'].includes(k))
+    )
+      throw Error('Use install HOST --root /path/to/footage')
+    const { installMcp } = await import('../lib/install.js')
     console.log(
-      v.connect
-        ? 'Registered cocut. With Studio running, reconnect your host and open swarm_studio.'
-        : 'Registered cocut. Restart your agent and call swarm_studio.'
+      JSON.stringify(
+        await installMcp(file, { ...v, follow: v['follow-workspace'], dryRun: v['dry-run'] }),
+        null,
+        2
+      )
     )
     return
   }
@@ -339,7 +370,7 @@ async function main() {
   source.threshold = threshold
   source.serial = v.serial
   if (v.agents) source.agents = { mode: v.agents, brief: v.brief }
-  if (await prepareDesktop()) return
+  if (await useExistingStudio()) return
   await mkdir(root, { recursive: true })
   if (command === 'studio') {
     source.extras =

@@ -67,19 +67,6 @@
       </button>
       <button id="project" class="plain" title="项目信息"><span id="name">可剪</span></button>
       <span class="spacer"></span>
-      <button
-        id="chatToggle"
-        class="plain"
-        aria-label="Codex 对话框"
-        title="在底部打开 Codex 对话框（⌘ J）"
-        aria-expanded="false"
-        aria-controls="composer"
-      >
-        <svg viewBox="0 0 24 24">
-          <path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-5 4v-4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z" />
-          <path d="M7 9h10m-10 4h6" /></svg
-        ><span>Codex</span>
-      </button>
       <button id="swarm" title="回放剪点、拖放和吸附" aria-label="协作剪辑">
         <svg><use href="#cursor" /></svg><span>协作剪辑</span>
       </button>
@@ -147,7 +134,7 @@
           <button id="drop" title="素材只存到本机项目">
             <svg><use href="#plus" /></svg><span>拖入视频、图片或音频</span>
           </button>
-          <div id="bank"></div>
+          <div id="bank" oai-annotation-container></div>
         </div>
         <button id="apply" disabled>应用修改</button>
       </aside>
@@ -275,6 +262,42 @@
               <path d="M4 4v9a8 8 0 0 0 16 0V4h-5v9a3 3 0 0 1-6 0V4z M4 9h5 M15 9h5" />
             </svg>
           </button>
+          <button
+            type="button"
+            class="plain"
+            id="multiPick"
+            aria-pressed="false"
+            aria-label="多选"
+            title="连续点选素材、片段和字幕，也可按住 Shift 点选"
+          >
+            <svg viewBox="0 0 24 24">
+              <rect x="3" y="3" width="14" height="14" rx="3" />
+              <path d="m7 10 2 2 4-4M8 21h10a3 3 0 0 0 3-3V8" /></svg
+            ><span>多选</span>
+          </button>
+        </div>
+        <div id="refStatus" hidden oai-annotation-container>
+          <button
+            type="button"
+            class="plain"
+            id="readState"
+            aria-live="polite"
+            popovertarget="selectionList"
+            oai-annotatable="可剪选区"
+          ></button>
+          <button
+            type="button"
+            class="plain"
+            id="attachGroup"
+            aria-label="引用到对话"
+            title="引用到对话"
+            hidden
+          >
+            @
+          </button>
+          <button type="button" class="plain" id="clearRefs" title="清空引用" aria-label="清空引用">
+            ×
+          </button>
         </div>
         <div id="scrub" hidden>
           <button id="hold">暂停</button
@@ -325,7 +348,7 @@
           ><span class="m2">A2 配乐</span><span class="m3">A3 音效</span>
         </div>
         <div id="rail">
-          <div id="tracks">
+          <div id="tracks" oai-annotation-container>
             <div id="ruler"></div>
             <div id="samples" class="lane"></div>
             <div id="marks"></div>
@@ -342,40 +365,9 @@
         </div>
       </div>
     </section>
-    <footer id="composer" aria-label="Codex 草稿" hidden>
-      <form id="composeBox">
-        <button
-          type="button"
-          id="at"
-          class="plain"
-          title="引用素材、片段或字幕"
-          aria-label="引用素材、片段或字幕"
-          aria-controls="matches"
-          aria-expanded="false"
-        >
-          @
-        </button>
-        <div id="mentions" aria-live="polite" aria-label="已引用"></div>
-        <textarea
-          id="ask"
-          rows="1"
-          maxlength="2000"
-          aria-label="给 Codex 的要求"
-          placeholder="描述想怎么剪，输入 @ 引用素材"
-          aria-controls="matches"
-          aria-autocomplete="list"
-          autocomplete="off"
-        ></textarea>
-        <button id="give" type="submit" title="打开新的 Codex 草稿，由你确认发送" disabled>
-          <span>Codex 新草稿</span>
-          <svg viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12" /></svg>
-        </button>
-        <div id="matches" role="listbox" aria-label="选择引用" hidden></div>
-      </form>
-      <button id="shutChat" title="收起草稿" aria-label="收起草稿" class="plain">
-        <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
-      </button>
-    </footer>
+    <div id="selectionList" popover aria-label="当前选区">
+      <div id="mentions" aria-label="已选素材和片段"></div>
+    </div>
     <div id="pointers" aria-hidden="true"></div>
     <dialog id="settings">
       <h2>剪辑设置</h2>

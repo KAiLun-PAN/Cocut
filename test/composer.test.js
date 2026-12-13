@@ -7,7 +7,10 @@ import { references, maxRefs, cueReference, attachment } from '../public/referen
 
 // The same editor component runs in the embedded app and in an ordinary tab.
 // Stub DOM primitives here so the actual selection logic runs in both modes.
-function fixture(t, { embedded = true, early = false, restore, onReferences } = {}) {
+function fixture(
+  t,
+  { embedded = true, early = false, restore, onReferences, client, annotation, requested, clearFocus } = {}
+) {
   const state = {
     id: randomUUID(),
     version: 1,
@@ -75,12 +78,16 @@ function fixture(t, { embedded = true, early = false, restore, onReferences } = 
   }
   if (!embedded) window.parent = window
   const document = {
+    oai: { annotation },
     getElementById: get,
     createElement: node,
     body: { classList: { toggle() {} } },
     addEventListener() {},
   }
-  const location = { pathname: '/embed-' + 'a'.repeat(36) + '.html' }
+  const location = {
+    pathname: '/embed-' + 'a'.repeat(36) + '.html',
+    search: requested ? '?selectionId=' + requested : '',
+  }
   for (const [name, value] of Object.entries({ window, document, location })) {
     const old = Object.getOwnPropertyDescriptor(globalThis, name)
     Object.defineProperty(globalThis, name, { configurable: true, value })
@@ -94,7 +101,20 @@ function fixture(t, { embedded = true, early = false, restore, onReferences } = 
     return route === 'desktop-ready' ? { connectionId: 'session' } : {}
   }
   if (restore) Object.assign(state, restore(references(read())))
-  const chat = composer({ read, api, onReferences, toast: (s) => toasts.push(s), bin: { getItem() {} } })
+  const chat = composer({
+    client,
+    read,
+    api,
+    clearFocus:
+      clearFocus &&
+      (() => {
+        state.selection = null
+        chat.select(null, { keepReferences: true })
+      }),
+    onReferences,
+    toast: (s) => toasts.push(s),
+    bin: { getItem() {} },
+  })
   const notify = (type, event) => port.onmessage({ data: { type, ...event } })
   const mount = () => {
     connect({ source: window.parent, data: 'cocut:connect', ports: [port] })
@@ -130,9 +150,9 @@ test('temporary selection replaces a cross-track group, even during an in-flight
   chat.select(intro)
   chat.select(bell, { shiftKey: true })
   assert.deepEqual(keys(), ['intro', 'bell'])
-  get('chatToggle').onclick()
-  assert(get('chatToggle').disabled)
-  get('chatToggle').onclick()
+  get('attachGroup').onclick()
+  assert(get('attachGroup').disabled)
+  get('attachGroup').onclick()
   chat.select(cues[3])
   notify('pinned')
   assert.deepEqual(keys(), [4])
@@ -162,22 +182,19 @@ test('a ninth selection does not silently replace the eighth and modifiers can t
   assert.deepEqual(contexts().at(-1).content, [])
 })
 
-test('explicit @ picks survive plain clicks and Escape in a standalone tab', (t) => {
-  const { chat, get, intro, bell, cues, keys } = fixture(t, { embedded: false })
-  const ask = get('ask')
-  ask.value = '@Line5'
-  ask.selectionStart = ask.value.length
-  ask.oninput({})
-  const menu = get('matches')
-  assert.equal(menu.children.length, 1)
-  menu.children[0].onclick()
+test('the editor exposes only the selection and no second chat input', async (t) => {
+  const { readFile } = await import('node:fs/promises')
+  const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8')
+  assert.doesNotMatch(html, /id="(?:composer|chatToggle|ask|give|composeBox|openStudio|matches)"|>Codex</)
+  const { chat, get, intro, bell, keys } = fixture(t, { embedded: false })
   chat.select(intro)
   chat.select(bell, { shiftKey: true })
-  assert.deepEqual(keys(), [5, 'intro', 'bell'])
-  chat.select(cues[1])
-  assert.deepEqual(keys(), [5, 2])
+  assert.equal(get('attachGroup').hidden, true)
+  const row = get('mentions').children[0]
+  row.children[1].onclick()
+  assert.deepEqual(keys(), ['bell'])
   chat.select(null)
-  assert.deepEqual(keys(), [5])
+  assert.deepEqual(keys(), [])
 })
 
 test('an early selection reaches the host and rejection allows reattachment with no automatic retry', (t) => {
@@ -191,7 +208,7 @@ test('an early selection reaches the host and rejection allows reattachment with
     ['ready', 'context']
   )
   assert.equal(JSON.parse(contexts()[0].content[0].text).cocut.clip, 'bell')
-  get('chatToggle').onclick()
+  get('attachGroup').onclick()
   notify('error', { action: 'pin', message: 'declined' })
   assert.deepEqual(keys(), ['bell'])
   chat.select(bell)
@@ -307,4 +324,183 @@ test('reloading a Shift selection never turns any of its clips into @ picks', (t
   assert.deepEqual(keys(), ['intro', 'bell'])
   chat.select(cues[0])
   assert.deepEqual(keys(), [1])
+})
+
+test('click mode toggles across media types and shows a read receipt for the exact group only', async (t) => {
+  const client = randomUUID()
+  const { chat, get, keys, state, intro, bell, cues, writes } = fixture(t, { client, embedded: false })
+  get('multiPick').onclick()
+  chat.select({ asset: state.assets[0].id }, {})
+  chat.select(intro, {})
+  const old = chat.selectionId()
+  chat.select(bell, {})
+  chat.select(cues[0], {})
+  assert.deepEqual(keys(), ['intro', 'intro', 'bell', 1])
+  assert.equal(get('readState').textContent, '已选 4 项')
+  const current = chat.selectionId()
+  await chat.flushed()
+  assert.equal(writes.at(-1).data.client, client)
+  assert.equal(writes.at(-1).data.selectionId, current)
+  chat.readByAgent(old)
+  assert.equal(get('readState').textContent, '已选 4 项')
+  chat.readByAgent(current)
+  assert.equal(get('readState').textContent, '已读取 4 项')
+  chat.select(bell, {})
+  assert.deepEqual(keys(), ['intro', 'intro', 1])
+  assert.equal(get('readState').textContent, '已选 3 项')
+  get('clearRefs').onclick()
+  await chat.flushed()
+  assert.equal(get('refStatus').hidden, true)
+  assert.deepEqual(writes.at(-1).data.refs, [])
+})
+
+test('normal selections sync silently, an explicit @ annotates the exact group with no screenshot or draft', async (t) => {
+  const calls = []
+  let accepted = false
+  const annotation = {
+    request: (target, options) => {
+      calls.push({ target, options })
+      return { accepted }
+    },
+  }
+  const { chat, get, toasts, intro, bell, writes } = fixture(t, {
+    client: randomUUID(),
+    embedded: false,
+    annotation,
+  })
+  chat.select(intro, { type: 'click', isTrusted: true })
+  chat.select(bell, { ctrlKey: true })
+  assert.equal(calls.length, 0)
+  assert.equal(get('attachGroup').hidden, false)
+  get('attachGroup').onclick()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].target, get('readState'))
+  const { metadata, initialComment, omitScreenshot } = calls[0].options
+  assert.ok(omitScreenshot)
+  assert.equal(initialComment, undefined)
+  assert.equal(metadata.selectionId, chat.selectionId())
+  assert.equal(metadata.count, 2)
+  assert.match(metadata.items, /V2 intro @0\+78.*A3 bell @291\+42/)
+  assert.ok(Object.keys(metadata).length <= 6)
+  assert.match(toasts.at(-1), /选区已保留/)
+  accepted = true
+  get('attachGroup').onclick()
+  assert.match(toasts.at(-1), /由你发送/)
+  assert.equal(get('readState').textContent, '已选 2 项')
+  await chat.flushed()
+  assert.ok(writes.every((w) => w.route === 'references'))
+})
+
+test('ripple trims move focused captions and dropping a repeated cue never substitutes a copy', async (t) => {
+  const { chat, draft, state, cues, writes } = fixture(t, { embedded: false })
+  state.selection = cues[3]
+  chat.select(cues[3])
+  const old = chat.selectionId()
+  const cue = draft.captions[3]
+  cue.start -= 4 / 24
+  cue.end -= 4 / 24
+  chat.select(state.selection, { keepReferences: true })
+  assert.equal(state.selection.at, 68)
+  assert.equal(chat.references()[0].at, 68)
+  assert.notEqual(chat.selectionId(), old)
+  await chat.flushed()
+  assert.equal(writes.at(-1).data.selection.at, 68)
+  draft.captions.push({ ...cue, start: 21, end: 21.5 })
+  chat.select(undefined)
+  assert.equal(state.selection, null)
+  assert.deepEqual(chat.references(), [])
+})
+
+test('host chips carry one group ID and explicit draft pinning keeps the targets available to the editing tool', async (t) => {
+  const { chat, contexts, get, intro, bell, notify, keys, writes } = fixture(t, { client: randomUUID() })
+  chat.select(intro)
+  chat.select(bell, { metaKey: true })
+  const id = chat.selectionId()
+  const ctx = contexts().at(-1)
+  assert.deepEqual(
+    ctx.content.map((x) => JSON.parse(x.text).selectionId),
+    [id, id]
+  )
+  notify('accepted', { selectionId: contexts()[0].selectionId, count: 2, kind: 'selection' })
+  assert.equal(get('readState').textContent, '已选 2 项')
+  notify('accepted', { selectionId: id, count: 2, kind: 'selection' })
+  assert.equal(get('readState').textContent, '已附加 2 项')
+  get('attachGroup').onclick()
+  notify('pinned')
+  await chat.flushed()
+  assert.equal(contexts().length, 2)
+  assert.equal(writes.at(-1).data.selectionId, id)
+  assert.deepEqual(keys(), ['intro', 'bell'])
+})
+
+test('a stale tab clears just its own host chips without reclaiming the active selection', async (t) => {
+  const { chat, contexts, keys, intro, bell, writes, get } = fixture(t)
+  chat.select(intro)
+  const first = chat.selectionId()
+  chat.select(bell, { shiftKey: true })
+  await chat.flushed()
+  const before = writes.length
+  chat.released(first)
+  assert.deepEqual(keys(), ['intro', 'bell'])
+  chat.released(chat.selectionId())
+  await chat.flushed()
+  assert.deepEqual(keys(), [])
+  assert.deepEqual(contexts().at(-1).content, [])
+  assert.equal(writes.length, before)
+  assert.equal(get('refStatus').hidden, true)
+})
+
+for (const mode of [
+  'ordinary tab',
+  'new conversation',
+  'requested group',
+  'expired group',
+  'unsaved group',
+]) {
+  test('opening ' + mode + ' preserves ownership unless an exact transfer was requested', async (t) => {
+    const liveGroup = randomUUID()
+    const transfer = mode === 'requested group'
+    const { chat, contexts, keys, writes } = fixture(t, {
+      embedded: mode !== 'ordinary tab',
+      requested: mode === 'expired group' ? randomUUID() : mode.endsWith('group') ? liveGroup : undefined,
+      restore: (rows) => ({
+        liveGroup,
+        references: rows
+          .filter((x) => x.ref.clip)
+          .map((x) => ({ ...x.ref, unsaved: mode === 'unsaved group' })),
+      }),
+    })
+    await chat.flushed()
+    assert.deepEqual(keys(), transfer ? ['intro', 'bell'] : [])
+    assert.equal(contexts().length, transfer ? 1 : 0)
+    const posts = writes.filter((x) => x.route === 'references')
+    assert.equal(posts.length, transfer ? 1 : 0)
+    if (transfer) {
+      assert.equal(chat.selectionId(), liveGroup)
+      assert.equal(posts[0].data.selectionId, liveGroup)
+      assert.equal(contexts()[0].selectionId, liveGroup)
+    }
+  })
+}
+
+test('removing a focused chip also clears the inspector but keeps other references', async (t) => {
+  const { chat, contexts, keys, writes, get, state, intro, bell, notify } = fixture(t, { clearFocus: true })
+  chat.select(intro)
+  state.selection = bell
+  chat.select(bell, { shiftKey: true })
+  notify('removed', {
+    keys: ['clip/intro'],
+    previous: contexts()
+      .at(-1)
+      .content.map((x) => x.text),
+  })
+  await chat.flushed()
+  assert.deepEqual(keys(), ['intro'])
+  assert.equal(state.selection, null)
+  assert.equal(writes.at(-1).data.selection, null)
+  state.selection = intro
+  get('clearRefs').onclick()
+  await chat.flushed()
+  assert.equal(state.selection, null)
+  assert.deepEqual(writes.at(-1).data.refs, [])
 })

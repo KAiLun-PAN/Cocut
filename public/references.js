@@ -16,6 +16,21 @@ export function referenceKey(ref) {
   if (ref.clip) return 'clip/' + ref.clip
   return 'asset/' + ref.asset
 }
+// A floating inspector can outlive a chip, or point at another occurrence.
+// Only expose its item while it agrees with the exact selection.
+export function focusedSelection(refs, selection) {
+  if (!selection) return null
+  const key = referenceKey(selection)
+  const match = refs.some(
+    (r) =>
+      r.asset === selection.asset &&
+      referenceKey(r) === key &&
+      ['at', 'track', 'frames', 'from'].every(
+        (field) => selection[field] === undefined || r[field] === selection[field]
+      )
+  )
+  return match ? selection : null
+}
 export function cueReference(cue, fps) {
   const at = Math.round(cue.start * fps)
   return {
@@ -121,11 +136,11 @@ export function searchRefs(index, query, selected, limit = 30) {
   return results.slice(0, limit)
 }
 
-export function attachment({ ref, title, detail }) {
+export function attachment({ ref, title, detail }, selectionId) {
   // Avoid exposing unselected transcript or filenames as developer instructions.
   return {
     type: 'text',
-    text: JSON.stringify({ cocut: ref }),
+    text: JSON.stringify({ cocut: ref, ...(typeof selectionId === 'string' ? { selectionId } : {}) }),
     _meta: {
       'openai/title': title,
       'openai/description': detail || '可剪',

@@ -12,14 +12,33 @@ const content = ['intro', 'end'].map((clip) =>
 )
 
 // Run the shipped MCP App under a tiny JSON-RPC host. Never open a real user's chat.
-async function harness({ messaging = true, decline = false, hostContext } = {}) {
+async function harness({ messaging = true, decline = false, hostContext, mirror, fallback } = {}) {
   const requests = [],
     events = [],
     accepted = [],
-    editor = { postMessage: (m) => (m.type === 'accepted' ? accepted : events).push(structuredClone(m)) }
+    editor = {
+      close() {},
+      postMessage: (m) => (m.type === 'accepted' ? accepted : events).push(structuredClone(m)),
+    }
   const origin = 'https://chat.example'
   let receive, resize, editorSrc
   const style = {}
+  const controls = new Map()
+  let tick, timeout
+  const control = (id) => {
+    if (!controls.has(id))
+      controls.set(id, {
+        rows: [],
+        setAttribute() {},
+        append(n) {
+          this.rows.push(n)
+        },
+        replaceChildren() {
+          this.rows = []
+        },
+      })
+    return controls.get(id)
+  }
   function incoming(data, source = parent) {
     receive({ data: { jsonrpc: '2.0', ...data }, origin, source })
   }
@@ -29,15 +48,18 @@ async function harness({ messaging = true, decline = false, hostContext } = {}) 
       requests.push(structuredClone(message))
       if (id === undefined) return
       const hostCapabilities = {
+        ...(mirror ? { serverResources: {} } : {}),
         experimental: messaging ? { 'openai/message': {} } : {},
         updateModelContext: { text: {} },
       }
       const result =
         method === 'ui/initialize'
           ? { hostCapabilities, hostContext }
-          : method === 'ui/update-model-context'
-            ? { _meta: { 'openai/modelContext': { updateId: 'context-' + id } } }
-            : {}
+          : method === 'resources/read'
+            ? { contents: [{ uri: message.params.uri, text: JSON.stringify(mirror) }] }
+            : method === 'ui/update-model-context'
+              ? { _meta: { 'openai/modelContext': { updateId: 'context-' + id } } }
+              : {}
       queueMicrotask(() =>
         incoming(
           method === 'ui/message' && decline
@@ -65,7 +87,7 @@ async function harness({ messaging = true, decline = false, hostContext } = {}) 
           },
         },
       },
-      getElementById: () => ({}),
+      getElementById: control,
       createElement: () => ({ contentWindow: { postMessage() {} }, remove() {} }),
       body: {
         append(frame) {
@@ -80,7 +102,10 @@ async function harness({ messaging = true, decline = false, hostContext } = {}) 
       port1 = editor
       port2 = {}
     },
-    setTimeout() {},
+    setTimeout(callback, ms) {
+      if (ms === 1400) tick = callback
+      if (ms === 4000) timeout = callback
+    },
     clearTimeout() {},
   })
   await setImmediate()
@@ -92,12 +117,19 @@ async function harness({ messaging = true, decline = false, hostContext } = {}) 
       _meta: {
         'cocut/frame': url + 'embed-' + '1'.repeat(36) + '.html',
         'cocut/studio': url,
+        ...(mirror
+          ? {
+              'cocut/follow': !fallback,
+              'cocut/frame': url + 'embed-' + '1'.repeat(36) + '.html?project=' + mirror.project,
+            }
+          : {}),
       },
     },
   }
   incoming(launch, {})
   assert.equal(editor.onmessage, undefined)
   incoming(launch)
+  if (mirror) return { control, requests, incoming, step: () => tick(), editor, events, timeout, launch }
   const act = async (type, items = content, note) => {
     editor.onmessage({ data: { type, content: items, note } })
     await setImmediate()
@@ -248,4 +280,106 @@ test('a remount honors host attachments and late context echoes cannot erase a n
   change(null)
   assert.deepEqual(events[3].keys, [])
   assert.equal(requests.filter((x) => x.method === 'ui/message').length, 0)
+})
+
+test('a resource-only panel mirrors one exact project with one removable chip and stops on dismissal', async () => {
+  const project = 'fe3f872c-36ba-453c-a2ea-60dbf56f4b4d'
+  const mirror = {
+    project,
+    selectionId: 'ff693c3b-b8b2-4d3a-996a-c861b44f92fd',
+    live: true,
+    references: [
+      {
+        asset: 'main',
+        track: 'v1',
+        clip: 's0',
+        at: 12,
+        frames: 64,
+        name: 'PRIVATE.mp4',
+        version: 1,
+        revision: 0,
+      },
+    ],
+  }
+  const { control, requests, incoming, step } = await harness({ mirror })
+  const updates = () => requests.filter((m) => m.method === 'ui/update-model-context')
+  const follow = control('follow')
+  assert.equal(follow.hidden, false)
+  assert.equal(updates().length, 0)
+  await follow.onclick()
+  assert.equal(
+    requests.find((r) => r.method === 'resources/read').params.uri,
+    'cocut://projects/' + project + '/selection'
+  )
+  assert.equal(updates().length, 1)
+  assert.doesNotMatch(updates()[0].params.content[0].text, /PRIVATE/)
+  assert.equal(JSON.parse(updates()[0].params.content[0].text).references[0].clip, 's0')
+  await step()
+  assert.equal(updates().length, 1)
+  mirror.selectionId = '37ae7859-bc00-40e2-be96-134b983a4251'
+  mirror.references.push({ asset: 'main', cue: 2, at: 19, frames: 32, track: 'sub' })
+  await step()
+  assert.equal(updates().length, 2)
+  assert.equal(updates().at(-1).params.content.length, 1)
+  assert.equal(JSON.parse(updates().at(-1).params.content[0].text).references.length, 2)
+  assert.equal(control('picks').rows.length, 2)
+  incoming({ method: 'ui/notifications/host-context-changed', params: { 'openai/modelContext': null } })
+  assert.equal(control('picks').rows.length, 0)
+  const count = requests.length
+  await step()
+  assert.equal(requests.length, count)
+  await follow.onclick()
+  mirror.project = 'wrong-project'
+  await step()
+  assert.deepEqual(updates().at(-1).params.content, [])
+  assert.ok(!requests.some((m) => m.method === 'ui/message'))
+  incoming({ id: 75, method: 'ui/resource-teardown' })
+  const n = requests.length
+  await step()
+  assert.equal(requests.length, n)
+})
+
+test('removing a host chip accepts a faithful legacy reference and rejects stale group IDs', async () => {
+  const { act, events, incoming } = await harness()
+  const choices = content.map((x) => attachment({ ref: JSON.parse(x.text).cocut }, 'abc'))
+  const changed = (items) =>
+    incoming({
+      method: 'ui/notifications/host-context-changed',
+      params: { 'openai/modelContext': { content: items } },
+    })
+  await act('context', choices)
+  changed([attachment({ ref: JSON.parse(choices[1].text).cocut }, 'stale')])
+  assert.equal(events.length, 1)
+  changed(content.slice(1))
+  assert.deepEqual(events.at(-1).keys, ['clip/end'])
+})
+
+test('a slow iframe cannot turn explicit local follow into an empty restore or steal the current group', async () => {
+  const mirror = {
+    project: 'fe3f872c-36ba-453c-a2ea-60dbf56f4b4d',
+    live: true,
+    selectionId: 'ff693c3b-b8b2-4d3a-996a-c861b44f92fd',
+    references: [{ asset: 'main', clip: 's0', at: 0, frames: 48, track: 'v1' }],
+  }
+  const { editor, control, requests, events, incoming, timeout, launch } = await harness({
+    mirror,
+    fallback: true,
+  })
+  const react = () => editor.onmessage({ data: { type: 'ready' } })
+  timeout()
+  await control('follow').onclick()
+  react()
+  await setImmediate()
+  assert.deepEqual(events, [])
+  assert.equal(control('picks').rows.length, 1)
+  const updates = () => requests.filter((r) => r.method === 'ui/update-model-context')
+  assert.equal(updates().length, 1)
+  incoming(launch)
+  react()
+  await setImmediate()
+  assert.equal(events.length, 1)
+  assert.equal(events[0].type, 'capabilities')
+  assert.deepEqual(updates().at(-1).params.content, [])
+  assert.equal(control('picks').rows.length, 0)
+  assert.ok(!requests.some((r) => r.method === 'ui/message'))
 })

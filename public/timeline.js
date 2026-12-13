@@ -109,6 +109,16 @@ export function timeline({
   // A single clip owns the inspector, but all referenced targets stay visible.
   function markReference(node, key) {
     node.dataset.ref = key
+    node.setAttribute('oai-annotatable', node.getAttribute('aria-label') || node.title || key)
+    node.setAttribute(
+      'oai-annotation-metadata',
+      JSON.stringify({
+        project: get().id,
+        version: get().version,
+        revision: get().revision,
+        reference: key,
+      })
+    )
     node.setAttribute('aria-pressed', String(referenced.has(key)))
   }
   function references(keys) {
@@ -172,7 +182,7 @@ export function timeline({
         toast(e.message)
       }
     }
-  async function apply(opt, id, t = cursor(), type = 'edit', check) {
+  async function apply(opt, id, t = cursor(), type = 'edit', check, editorRequest) {
     if (!enabled() || busy) throw Error('请等当前编辑完成')
     const prev = remember(),
       job = get()
@@ -180,7 +190,7 @@ export function timeline({
     stop()
     $('movie').pause()
     try {
-      const data = await api('preview', { options: opt, version: job.version })
+      const data = await api('preview', { options: opt, version: job.version, editorRequest })
       check?.()
       if (get() !== job) return
       if (type === 'undo') {
@@ -607,7 +617,6 @@ export function timeline({
   function hook(node, c) {
     node.classList.add('clip')
     node.dataset.clip = c.id
-    markReference(node, 'clip/' + c.id)
     node.classList.toggle('selected', selected === c.id)
     node.title =
       (take(c)?.name || bin.getItem(c.asset)?.name || '素材') +
@@ -617,6 +626,7 @@ export function timeline({
     node.tabIndex = 0
     node.setAttribute('role', 'button')
     node.setAttribute('aria-label', node.title)
+    markReference(node, 'clip/' + c.id)
     for (const side of ['left', 'right']) put(node, 'i', 'edge').dataset.side = side
     node.onpointerdown = (e) => drag(e, c, node)
     node.onkeydown = (e) => {
@@ -675,8 +685,8 @@ export function timeline({
       if (!cue) continue
       node.tabIndex = 0
       node.setAttribute('role', 'button')
-      markReference(node, referenceKey(cueReference(cue, fps())))
       node.setAttribute('aria-label', '字幕 ' + cue.id + ' · ' + clock(cue.start) + ' · ' + cue.text)
+      markReference(node, referenceKey(cueReference(cue, fps())))
       const selectCaption = (e) => {
         e.stopPropagation()
         e.preventDefault()
@@ -826,6 +836,7 @@ export function timeline({
   document.addEventListener('keydown', (e) => {
     if (e.target.closest('input,select,textarea,dialog') || document.querySelector('dialog[open]')) return
     if (e.key === 'Escape') {
+      if (document.querySelector('#selectionList:popover-open')) return
       if (bin.isOpen()) bin.hide()
       else select(null)
       return
@@ -978,12 +989,13 @@ export function timeline({
     }
   }
   return {
-    async preview({ layers, captions }, at, check) {
+    async preview({ layers, primary, captions, editorRequest }, at, check) {
       const before = draft(),
         next = copy(options())
       if (layers) next.layers = layers
+      if (primary) next.primary = primary
       for (const { cue, text } of captions) editCaption(next, cue, text)
-      await apply(next, selected, at / fps(), 'assistant', check)
+      await apply(next, selected, at / fps(), 'assistant', check, editorRequest)
       reconcile(before)
       toast('已更新选区 · 可撤销，应用后另存新版')
     },
