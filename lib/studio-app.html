@@ -210,13 +210,17 @@
       // The structured reference is still usable by text-only clients.
       const maxRefs = 128,
         maxCaptures = 4
-      function imageContent(content, files = [], supported = acceptsImages()) {
+      function imageContent(content, files = [], supported = acceptsImages(), draft = false) {
         if (!Array.isArray(files) || files.length > maxCaptures) throw Error('Invalid attachments')
         const wire = []
         let i = 0
         for (const block of content) {
-          wire.push(block)
           const value = JSON.parse(block.text)
+          // A visible image and hidden coordinates share a group. Showing
+          // both as attachments can put a JSON label in front of the crop.
+          // A combined summary or text-only host still needs visible text.
+          const photo = supported && individual() && value.cocut?.capture
+          if (!photo) wire.push(block)
           for (const ref of value.references || [value.cocut]) {
             if (!ref?.capture) continue
             const file = files[i++]
@@ -236,6 +240,9 @@
                 _meta: { ...block._meta, 'cocut/capture': ref.capture },
               })
           }
+          // ui/message with send:false rejects assistant-only blocks. Keep
+          // coordinates visible in an explicitly requested, unsent draft.
+          if (photo) wire.push(draft ? block : { ...block, annotations: { audience: ['assistant'] } })
         }
         if (i !== files.length) throw Error('Unexpected image')
         return wire
@@ -586,7 +593,7 @@
             fail('当前宿主支持跟随选区时，可在对话中直接提问。未发送任何内容。')
             return
           }
-          const draftContent = imageContent(content, data.images, true)
+          const draftContent = imageContent(content, data.images, true, true)
           if (current.length) await update([])
           if (sender !== port) return
           try {

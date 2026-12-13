@@ -78,8 +78,10 @@ function fixture(
     toasts = []
   const port = { postMessage: (event) => messages.push(structuredClone(event)) }
   let connect
+  const handlers = {}
   const window = {
     parent: {},
+    getSelection: () => '',
     addEventListener(name, fn) {
       if (name === 'message') connect = fn
     },
@@ -93,7 +95,10 @@ function fixture(
     getElementById: get,
     createElement: node,
     body: { classList: { toggle() {} } },
-    addEventListener() {},
+    querySelector: () => null,
+    addEventListener(name, receive) {
+      handlers[name] = receive
+    },
   }
   const location = {
     pathname: '/embed-' + 'a'.repeat(36) + '.html',
@@ -109,6 +114,7 @@ function fixture(
   }
   const api = async (route, data, id) => {
     writes.push(structuredClone({ route, data, id }))
+    if (route === 'copy-images') return { count: 2 }
     return route === 'desktop-ready' ? { connectionId: 'session' } : route === 'state' ? state : {}
   }
   if (restore) Object.assign(state, restore(references(read())))
@@ -139,6 +145,7 @@ function fixture(
   const contexts = () => messages.filter((m) => m.type === 'context')
   return {
     chat,
+    handlers,
     notify,
     get,
     mount,
@@ -156,6 +163,109 @@ function fixture(
     toasts,
   }
 }
+
+test('one local thumbnail per clip is display-only and never includes a preview URL', async (t) => {
+  const { chat, contexts, intro, bell, writes, notify } = fixture(t)
+  const source = { complete: true, naturalWidth: 240, naturalHeight: 120, src: 'http://127.0.0.1/private' }
+  document.querySelectorAll = (s) => (s === '[data-clip="intro"] img' ? [source, source, source] : [])
+  const create = document.createElement
+  document.createElement = (name) =>
+    name === 'canvas'
+      ? {
+          getContext: () => ({ drawImage() {} }),
+          toDataURL() {
+            assert.equal(this.width, 80)
+            assert.equal(this.height, 40)
+            return 'data:image/jpeg;base64,/9j/1234'
+          },
+        }
+      : create()
+  chat.select(intro)
+  chat.select(bell, { shiftKey: true })
+  const { content } = contexts().at(-1)
+  assert.deepEqual(content[0]._meta['openai/thumbnail'], {
+    src: 'data:image/jpeg;base64,/9j/1234',
+    mimeType: 'image/jpeg',
+  })
+  assert.ok(!content[1]._meta['openai/thumbnail'])
+  assert.ok(!JSON.stringify(content).includes(source.src))
+  assert.ok(!content[0].text.includes('base64'))
+  await chat.flushed()
+  assert.ok(!JSON.stringify(writes).includes('base64'))
+  source.complete = false
+  notify('removed', { keys: ['clip/intro'], previous: content.map((x) => x.text) })
+  assert.equal(chat.references().length, 1)
+  assert.ok(!contexts().at(-1).content[0]._meta['openai/thumbnail'])
+})
+
+test('image copy is an explicit local gesture for this selection and does not take over typing', async (t) => {
+  const client = randomUUID()
+  const { chat, handlers, get, intro, bell, state, writes, toasts } = fixture(t, {
+    embedded: false,
+    client,
+  })
+  state.imageCopyLimit = 16
+  chat.select(intro)
+  chat.select(bell, { shiftKey: true })
+  await chat.flushed()
+  const copies = () => writes.filter((w) => w.route === 'copy-images')
+  const item = get('copyImages')
+  assert.equal(item.hidden, false)
+  let intercepted = 0
+  const shortcut = {
+    isTrusted: true,
+    code: 'KeyC',
+    key: 'C',
+    shiftKey: true,
+    target: {},
+    preventDefault() {
+      intercepted++
+    },
+  }
+  for (const extra of [
+    { isTrusted: false },
+    { target: { closest: () => true } },
+    { isComposing: true },
+    { repeat: true },
+    { defaultPrevented: true },
+    { metaKey: true },
+    { altKey: true },
+  ]) {
+    handlers.keydown({ ...shortcut, ...extra })
+  }
+  await item.onclick({ isTrusted: false })
+  window.getSelection = () => 'some regular text'
+  handlers.copy(shortcut)
+  window.getSelection = () => ''
+  document.querySelector = () => ({ open: true })
+  handlers.keydown(shortcut)
+  document.querySelector = () => null
+  await setImmediate()
+  assert.equal(intercepted, 0)
+  assert.equal(copies().length, 0)
+  handlers.keydown(shortcut)
+  await setImmediate()
+  assert.equal(intercepted, 1)
+  assert.deepEqual(copies(), [
+    { route: 'copy-images', data: { client, selectionId: chat.selectionId() }, id: state.id },
+  ])
+  assert.match(toasts.at(-1), /已复制 2 张图片/)
+  handlers.keydown({ ...shortcut, shiftKey: false, metaKey: true })
+  await setImmediate()
+  await handlers.copy(shortcut)
+  await item.onclick({ isTrusted: true })
+  assert.equal(copies().length, 4)
+  const pending = item.onclick({ isTrusted: true })
+  chat.select(intro)
+  await pending
+  assert.equal(copies().length, 4)
+  assert.match(toasts.at(-1), /选区已更新/)
+  state.imageCopyLimit = 1
+  chat.select(bell, { shiftKey: true })
+  assert.ok(item.disabled)
+  handlers.keydown(shortcut)
+  assert.equal(copies().length, 4)
+})
 
 test('each selected item has its own named composer group before any draft or send', async (t) => {
   const { chat, contexts, intro, bell, cues, messages, notify, keys } = fixture(t)

@@ -208,7 +208,7 @@ test(
       const photoInput = {
         client,
         selectionId: photoGroup.selectionId,
-        refs: [clips[0].ref, visual],
+        refs: [clips[0].ref, clips[1].ref, visual],
         version,
         revision,
         images: [image],
@@ -221,6 +221,40 @@ test(
       assert.equal(response.contents[0].blob, image.data)
       assert.equal(response.contents[0].mimeType, 'image/jpeg')
       assert.equal(response.contents[0].uri, photoUri + '/' + capture)
+      const single = photoUri + '/' + capture
+      const mention = async (query) => (await raw('swarm_mentions', { query })).structuredContent.items
+      const picks = await mention('选区')
+      assert.equal(picks.length, 4)
+      assert.match(picks[1].name, /^1 · V1 00:00/)
+      assert.match(picks[2].name, /^2 · V1 /)
+      assert.match(picks[3].name, /^3 · 成片画面 /)
+      assert.deepEqual(await read(picks[1].uri), clips[0].ref)
+      assert.deepEqual(await read(picks[2].uri), clips[1].ref)
+      assert.equal(picks[3].uri, single)
+      assert.equal(picks[3].mimeType, 'image/jpeg')
+      assert.deepEqual(await mention('截图'), [picks[3]])
+      const all = await mention('')
+      assert.deepEqual(all.slice(0, 4), picks)
+      assert.equal(new Set(all.map((x) => x.uri)).size, all.length)
+      assert.ok(!JSON.stringify(all).includes(image.data))
+      assert.ok((await request('resources/list')).resources.some((r) => r.uri === single))
+      assert.deepEqual((await request('resources/read', { uri: single })).contents, response.contents)
+      await assert.rejects(request('resources/read', { uri: photoUri + '/' + randomUUID() }))
+      await assert.rejects(
+        post('copy-images', { client, selectionId: photoGroup.selectionId }),
+        /本机剪辑台/
+      )
+      if (state.imageCopyLimit) {
+        const attempt = async (args) =>
+          fetch(new URL('copy-images?id=' + project, app.url), {
+            method: 'POST',
+            headers: { 'X-Cocut': '1', Origin: new URL(app.url).origin, 'Sec-Fetch-Site': 'same-origin' },
+            body: JSON.stringify(args),
+          })
+        assert.equal((await attempt({ client, selectionId: randomUUID() })).status, 409)
+        assert.equal((await attempt({ client: other, selectionId: photoGroup.selectionId })).status, 409)
+        assert.ok(!(await attempt({ client, selectionId: photoGroup.selectionId, path: '/private' })).ok)
+      }
       assert(!JSON.stringify(await read(current)).includes(image.data))
       assert(!JSON.stringify(app.snapshot(job)).includes(image.data))
       const command = await producer('hook', undefined, { out: root })
@@ -248,8 +282,19 @@ test(
       await post('release-references', { client, selectionId: photoGroup.selectionId })
       assert.equal(job.chatContext.images, undefined)
       await assert.rejects(request('resources/read', { uri: photoUri }))
+      await assert.rejects(request('resources/read', { uri: single }))
+      assert.deepEqual(await mention('截图'), [])
       assert.equal(app.live.active(job), null)
+      const rough = { ...clips[1].ref, at: 36, frames: 12, unsaved: true }
+      await post('references', { client, version, revision, selectionId: randomUUID(), refs: [rough] })
+      const draftRefs = await mention('选区')
+      assert.equal(draftRefs.length, 2)
+      const draftUri = draftRefs[1].uri
+      assert.match(draftUri, /\/refs\/[0-9a-f]{16}$/)
+      assert.deepEqual(await read(draftUri), rough)
       await post('references', { ...photoInput, selectionId: randomUUID() })
+      await assert.rejects(request('resources/read', { uri: draftUri }))
+      await assert.rejects(request('resources/read', { uri: single }))
       const group = await choose(keys, client, { asset, clip, track, at, from, frames })
       await assert.rejects(request('resources/read', { uri: photoUri }))
       assert.equal(job.chatContext.images, undefined)

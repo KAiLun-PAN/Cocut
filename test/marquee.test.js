@@ -5,13 +5,28 @@ import { createCanvas } from '@napi-rs/canvas'
 import { frameKeys, dragRect, hitKeys, titleTargets } from '../public/marquee.js'
 import { intersect, rect, fit, percentages } from '../public/capture.js'
 import { captureReferences, currentReferences } from '../lib/draft.js'
-import { imageBlocks, referenceKey, references, cueKeys, maxCaptures } from '../public/references.js'
+import {
+  imageBlocks,
+  referenceKey,
+  references,
+  cueKeys,
+  maxCaptures,
+  visibleFrame,
+} from '../public/references.js'
 import { installContext, decide } from '../public/context.js'
 import { alignDecisions } from '../public/multitrack.js'
 import { plan } from '../lib/edit.js'
 import { verifyDecisions } from '../public/changes.js'
 import { selectionHook } from '../lib/selection-hook.mjs'
 
+test('the playhead and a screenshot name the displayed frame, including fractional time and the end', () => {
+  assert.equal(visibleFrame(1.24, 24, 378), 29)
+  assert.equal(visibleFrame(1.25, 24, 378), 30)
+  assert.equal(visibleFrame(1.26, 24, 378), 30)
+  assert.equal(visibleFrame(15.75, 24, 378), 377)
+  assert.equal(visibleFrame(30 / (30000 / 1001) - 1e-10, 30000 / 1001), 30)
+  assert.equal(visibleFrame(-0.02, 24), 0)
+})
 test('a two-way marquee clips to the scroll viewport, ignores edges and deduplicates V1/A1', () => {
   const box = dragRect({ x: 400, y: 280 }, { x: 125, y: 107 })
   assert.deepEqual(box, dragRect({ x: 125, y: 107 }, { x: 400, y: 280 }))

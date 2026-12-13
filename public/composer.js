@@ -18,6 +18,35 @@ function make(parent, tag, cls, text) {
   return node
 }
 
+// Use the filmstrip for this occurrence. Two cuts from the same source
+// should not both show the bin's first frame.
+function previewImage(ref) {
+  const id = ref.clip || ref.asset
+  if (ref.capture || ref.decision || ref.cue != null || !id || !/^[\w-]{1,80}$/.test(id)) return
+  const selector = ref.clip ? '[data-clip="' + id + '"] img' : '#bank [data-asset="' + id + '"] img'
+  const pictures = document.querySelectorAll?.(selector)
+  if (pictures?.length) return pictures[Math.floor(pictures.length / 2)]
+}
+
+function thumbnail(ref) {
+  const image = previewImage(ref)
+  if (!image?.complete || !image.naturalWidth || !image.naturalHeight) return
+  // The local URL includes a session token. Only a small re-encoded icon
+  // can leave the editor, and only as display metadata on a selected item.
+  try {
+    const canvas = document.createElement('canvas')
+    const scale = Math.min(80 / image.naturalWidth, 80 / image.naturalHeight)
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height)
+    const src = canvas.toDataURL('image/jpeg', 0.68)
+    if (src.startsWith('data:image/jpeg;base64,') && src.length <= 5000)
+      return { src, mimeType: 'image/jpeg' }
+  } catch {
+    // Missing or restricted pixels must not interrupt live selection.
+  }
+}
+
 // A studio inside an MCP App gets a dedicated port from its parent. An ordinary
 // tab cannot push messages into an arbitrary desktop conversation.
 function embedded(onMessage) {
@@ -53,8 +82,10 @@ export function composer({
     multiButton = $('multiPick'),
     list = $('selectionList'),
     badge = $('readState'),
+    copyButton = $('copyImages'),
     pictures = new Map()
-  let writes = Promise.resolve(),
+  let copying = false,
+    writes = Promise.resolve(),
     project,
     version,
     pendingPin,
@@ -338,7 +369,76 @@ export function composer({
     list.style.bottom = Math.max(8, innerHeight - rect.top + 6) + 'px'
     list.style.maxHeight = Math.max(64, rect.top - 16) + 'px'
   }
+  // An ordinary file paste is an explicit alternative for other apps.
+  // It must never run on selection, host updates, or an editor shortcut
+  // while the user is copying text.
+  function copyStatus() {
+    const { state } = read()
+    const count = rows().length
+    const limit = state.imageCopyLimit
+    copyButton.hidden = !limit || !count || !!mirrorId
+    if (copyButton.hidden) return
+    copyButton.querySelector('kbd').textContent = /Mac/i.test(navigator.platform) ? '⇧C' : 'Shift+C'
+    copyButton.querySelector('span').textContent = copying ? '正在准备…' : '复制 ' + count + ' 张图片'
+    copyButton.disabled = copying || state.status === 'working' || count > limit
+    copyButton.title =
+      count > limit
+        ? '一次最多复制 ' + limit + ' 项'
+        : '每项一张预览图，截图保持原图。只复制到系统剪贴板，由你粘贴。'
+  }
+  async function copySelection(event) {
+    if (!event.isTrusted || copying || copyButton.hidden || copyButton.disabled) return
+    const id = selectionId(),
+      target = project
+    copying = true
+    copyStatus()
+    try {
+      await writes
+      if (id !== selectionId() || project !== target) throw Error('选区已更新，请重新复制')
+      const result = await api('copy-images', { client, selectionId: id }, target)
+      if (project !== target) return
+      if (list.matches?.(':popover-open')) list.hidePopover()
+      const paste = /Mac/i.test(navigator.platform) ? '⌘V' : 'Ctrl+V'
+      toast('已复制 ' + result.count + ' 张图片，10 分钟内在对话框按 ' + paste + ' 粘贴')
+    } catch (error) {
+      toast(error.message)
+    } finally {
+      copying = false
+      copyStatus()
+    }
+  }
+  copyButton.onclick = copySelection
+  function copyShortcut(e) {
+    if (
+      !e.defaultPrevented &&
+      e.isTrusted &&
+      !e.isComposing &&
+      !copyButton.hidden &&
+      !copyButton.disabled &&
+      !e.target.closest?.('input,textarea,select,dialog,[contenteditable]') &&
+      !document.querySelector('dialog[open]') &&
+      !window.getSelection()?.toString()
+    ) {
+      e.preventDefault()
+      return copySelection(e)
+    }
+  }
+  // Desktop webviews can dispatch a native Copy command instead of a
+  // keyboard event. Cancel the default action only for an editor selection.
+  document.addEventListener('copy', copyShortcut)
   document.addEventListener('keydown', (e) => {
+    // Webviews may reserve the system Copy command for their native menus.
+    const systemCopy = (e.ctrlKey || e.metaKey) && !e.shiftKey
+    const imageCopy = e.shiftKey && !e.ctrlKey && !e.metaKey
+    if (
+      (e.code === 'KeyC' || e.key?.toLowerCase() === 'c') &&
+      (systemCopy || imageCopy) &&
+      !e.altKey &&
+      !e.repeat
+    ) {
+      copyShortcut(e)
+      return
+    }
     if (
       e.key === 'Escape' &&
       !e.isComposing &&
@@ -449,6 +549,13 @@ export function composer({
     const key = JSON.stringify(content)
     if (last === key) return
     last = key
+    if (presentation && content.length <= 16) {
+      const refs = selected()
+      content.forEach((block, i) => {
+        const icon = thumbnail(refs[i])
+        if (icon) block._meta['openai/thumbnail'] = icon
+      })
+    }
     host({ type: 'context', content, selectionId: group, ...pixels() })
   }
   function keepOnly(keys) {
@@ -735,7 +842,7 @@ export function composer({
     if (item?.revision) {
       const img = make(parent, 'img', '')
       img.alt = ''
-      img.src = bin.poster(item)
+      img.src = previewImage(x.ref)?.src || bin.poster(item)
     }
   }
   function forget(key) {
@@ -777,6 +884,7 @@ export function composer({
       thumbnail.onclick = () => showPicture(shot)
     }
     status()
+    copyStatus()
     onReferences?.(list.map((row) => row.key))
     toggle.hidden = host ? !canPin : !annotation
     toggle.disabled = !!pendingPin || !list.length || read().state.status === 'working'

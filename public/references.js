@@ -5,6 +5,11 @@ export const maxRefs = 128
 export const maxCaptures = 4
 export const maxImageLength = 400000
 export const maxImageEdge = 1600
+// The visible frame spans [n / fps, (n + 1) / fps). Use the same boundary
+// for the agent's playhead and for a screenshot taken at that instant.
+export function visibleFrame(seconds, fps, frames = Infinity) {
+  return Math.max(0, Math.min(frames - 1, Math.floor(seconds * fps + 0.00001)))
+}
 export const captureNames = {
   cut: '成片画面',
   source: '原片画面',

@@ -12,7 +12,7 @@
 
 先打开一个只放剪辑素材的项目，把下面这句话发给本机 Agent 即可。支持 Codex、Claude Code、新版 OpenClaw 和其他本机 stdio MCP 客户端。
 
-> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.15.0/INSTALL.md 给这个 Agent 安装可剪，只接当前项目。支持时打开当前对话的可剪面板，用自带样片验证框选片段和画面截图。
+> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.15.1/INSTALL.md 给这个 Agent 安装可剪，只接当前项目。支持时打开当前对话的可剪面板，用自带样片验证框选片段和画面截图。
 
 [安装与撤销](INSTALL.md) · [15 秒四项选区试剪对照](https://github.com/KAiLun-PAN/Cocut/releases/download/v0.13.0/Cocut-0.13.0-selection.mp4)
 
@@ -78,6 +78,7 @@ cocut studio wide.mp4 detail.mov end.webm --target 16
 | 支持 MCP Apps 的客户端 | 在对话里请 Agent 调用 `swarm_studio`。宿主支持选区上下文时，点选会同步到对话。已有剪辑窗口时可请求 `follow=true`，在小面板点 **跟随本机选区** |
 | Codex、Claude Code 项目钩子 | 安装时选择开启。完成宿主要求的信任审核后，提交消息时附带本工作目录最近的选区编号和帧范围。不会自动发消息，发送前也可能看不到标签 |
 | 其他 MCP 或 WebMCP 客户端 | 在原对话说“读取可剪选区”，调用 `swarm_selection` 或 `cocut_selection`。支持资源选择的客户端还能选 `cocut://selection/current` |
+| 可粘贴多张图片的桌面应用 | 在可剪按 **Shift+C**，回到对话框粘贴。每个片段生成一张带时间码的图，截图保持原样。在 macOS 豆包桌面版的未发送草稿中验证过三张独立附件。[操作和隐私说明](docs/studio.md#把选区粘贴到其他应用) |
 
 **手动注册 MCP**　安装 CLI 后，在素材目录选择一条。`--follow-workspace .` 可选。使用共享模式时，首个 MCP 连接启动剪辑台，同目录后续连接可以复用。安装后重新连接宿主。
 

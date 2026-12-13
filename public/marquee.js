@@ -1,5 +1,13 @@
 import { capturePart, fit, intersect, monitorBox, rect } from './capture.js'
-import { cueKeys, cueReference, referenceKey, references, maxRefs, maxCaptures } from './references.js'
+import {
+  cueKeys,
+  cueReference,
+  referenceKey,
+  references,
+  maxRefs,
+  maxCaptures,
+  visibleFrame,
+} from './references.js'
 import { itemAt } from './multitrack.js'
 import { drawTitles, titleState } from './graphics.js'
 
@@ -202,12 +210,14 @@ function collect(context) {
       const at =
         time == null
           ? undefined
-          : Math.max(
-              0,
-              Math.min(
-                area === 'cut' ? context.output.frames - 1 : Infinity,
-                Math.floor(time * context.state.analysis.meta.fps + 0.00001)
-              )
+          : visibleFrame(
+              time,
+              context.state.analysis.meta.fps,
+              area === 'cut'
+                ? context.output.frames
+                : area === 'source'
+                  ? context.state.analysis.meta.frames
+                  : undefined
             )
       const region = click ? intersect(screen, restrict) : crop
       parts.push({ area, crop: region, basis: screen, at, frame: true })

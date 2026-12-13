@@ -559,10 +559,12 @@ test('the panel groups a frame and pixels, removes them together, and never auto
   const blocks = requests.at(-1).params.content
   assert.deepEqual(
     blocks.map((x) => x.type),
-    ['text', 'text', 'image']
+    ['text', 'image', 'text']
   )
-  assert.equal(blocks[2].mimeType, 'image/jpeg')
-  assert.equal(blocks[2].data, cropFile.data)
+  assert.equal(blocks[1].mimeType, 'image/jpeg')
+  assert.equal(blocks[1].data, cropFile.data)
+  assert.equal(blocks[1].annotations, undefined)
+  assert.deepEqual(blocks[2].annotations.audience, ['assistant'])
   assert.deepEqual(blocks[1]._meta['openai/group'], blocks[2]._meta['openai/group'])
   assert.equal(accepted.at(-1).count, 2)
   assert(!requests.some((r) => r.method === 'ui/message'))
@@ -583,13 +585,19 @@ test('the panel groups a frame and pixels, removes them together, and never auto
     'removed-first'
   )
   assert.deepEqual(events.at(-1).keys, ['capture/' + cropFile.capture])
-  change([blocks[1]], 'removed-image')
+  change([blocks[2]], 'removed-image')
   assert.deepEqual(events.at(-1).keys, [])
   await act('pin', picked, '', [cropFile])
   const request = requests.at(-1)
   assert.equal(request.method, 'ui/message')
   assert.equal(request.params._meta['openai/message'].send, false)
-  assert.equal(request.params.content[2].data, cropFile.data)
+  assert.equal(request.params.content[1].data, cropFile.data)
+  assert.ok(
+    request.params.content.every(
+      (item) => !item.annotations?.audience || item.annotations.audience.includes('user')
+    )
+  )
+  assert.equal(request.params.content[2].text, picked[1].text)
   const restored = await harness({
     individual: true,
     hostContext: { 'openai/modelContext': { updateId: 'existing', content: blocks } },
@@ -597,6 +605,49 @@ test('the panel groups a frame and pixels, removes them together, and never auto
   assert.deepEqual(restored.events[1].images, [cropFile])
   assert.equal(restored.events[1].refs[1].at, 11)
 })
+test('two copies of a clip and a cropped picture expose exactly three individually removable items', async () => {
+  const { act, requests, events, incoming } = await harness({ individual: true })
+  const id = 'bbf674ad-3d19-43aa-afaa-2a82287f657f'
+  const clips = [0, 1].map((i) =>
+    attachment(
+      { ref: { clip: 's' + i, asset: 'main', track: 'v1', at: 78 * i, frames: 78 }, title: '山色初晓' },
+      id,
+      i + 1
+    )
+  )
+  const photo = attachment({ ref: cropRef, title: '成片画面' }, id, 3)
+  const select = async () => {
+    await act('context', [...clips, photo], '', [cropFile])
+    const wire = requests.at(-1).params.content
+    const visible = wire.filter((x) => !x.annotations?.audience || x.annotations.audience.includes('user'))
+    assert.deepEqual(
+      visible.map((x) => x.type),
+      ['text', 'text', 'image']
+    )
+    assert.equal(new Set(visible.map((x) => x._meta['openai/group'].title)).size, 3)
+    assert.equal(visible.at(-1).data, cropFile.data)
+    assert.equal(JSON.parse(wire.at(-1).text).cocut.at, cropRef.at)
+    return wire
+  }
+  const change = (items, updateId) =>
+    incoming({
+      method: 'ui/notifications/host-context-changed',
+      params: { 'openai/modelContext': items ? { content: items, updateId } : null },
+    })
+  const blocks = await select()
+  change(blocks.slice(1), 'dismiss-first')
+  assert.deepEqual(events.at(-1).keys, ['clip/s1', 'capture/' + cropFile.capture])
+  change(
+    blocks.slice(1).filter((x) => x.type !== 'image'),
+    'dismiss-photo'
+  )
+  assert.deepEqual(events.at(-1).keys, ['clip/s1'])
+  change(null)
+  assert.deepEqual(events.at(-1).keys, [])
+  await select()
+  assert(!requests.some((r) => r.method === 'ui/message'))
+})
+
 test('a text-only host retains metadata, missing or unrelated image bytes are never attached', async () => {
   const { act, requests, accepted } = await harness()
   await act('context', [crop], '', [cropFile])
@@ -625,7 +676,9 @@ test('a follow-only app fetches the exact crop once per new selection and never 
     'cocut://projects/' + mirror.project + '/selection/' + mirror.selectionId + '/images'
   )
   const blocks = requests.find((r) => r.method === 'ui/update-model-context').params.content
-  assert.equal(blocks[1].data, cropFile.data)
+  assert.equal(blocks[0].type, 'image')
+  assert.equal(blocks[0].data, cropFile.data)
+  assert.deepEqual(blocks[1].annotations.audience, ['assistant'])
   await step()
   assert.equal(pulls().length, 1)
   mirror.references = []

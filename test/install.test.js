@@ -8,12 +8,26 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import { installMcp } from '../lib/install.js'
-import { desktopManifest, studioStatus, writeShortcut } from '../lib/desktop.js'
+import { writeDesktopBundle, studioStatus, writeShortcut } from '../lib/desktop.js'
 
 async function folder(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'cocut media space ')))
   t.after(() => rm(root, { force: true, recursive: true }))
   return root
+}
+
+// Resolve the packaged command exactly as the plugin host would. In a
+// desktop launch, PATH may contain no Node, npm or shell initialization.
+async function desktopServer(t, root) {
+  const dir = await folder(t)
+  const bundle = await writeDesktopBundle(dir, root, false)
+  const server = bundle.mcpServers['cocut-studio']
+  if (process.platform !== 'win32') {
+    assert.equal(server.command, './cocut-node')
+    server.command = join(dir, 'plugins/cocut', server.command)
+    server.env.PATH = '/usr/bin:/bin'
+  }
+  return server
 }
 
 test('the same scoped stdio server can be registered by different clients without using a shell', async (t) => {
@@ -53,7 +67,7 @@ test(
     } = await installMcp('stdio', { root })
     const clients = [1, 2].map((i) => new Client({ name: 'client-' + i, version: '1' }))
     try {
-      const desktop = desktopManifest(root, false)['plugins/cocut/mcp.json'].mcpServers['cocut-studio']
+      const desktop = await desktopServer(t, root)
       await Promise.all([
         clients[0].connect(new StdioClientTransport(cocut)),
         clients[1].connect(new StdioClientTransport(desktop)),
@@ -106,7 +120,7 @@ test(
   },
   async (t) => {
     const root = await folder(t)
-    const server = desktopManifest(root, false)['plugins/cocut/mcp.json'].mcpServers['cocut-studio']
+    const server = await desktopServer(t, root)
     async function session(run) {
       const client = new Client({ name: 'cocut-viewer-test', version: '1' })
       try {

@@ -967,6 +967,20 @@ body.showtime.placing .labels [class^='m'] {
   gap: 4px;
   grid-template-columns: minmax(0, 1fr);
 }
+#copyImages {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 5px;
+  padding: 7px 9px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+#copyImages kbd {
+  color: #a7a9b2;
+  font: inherit;
+}
 #refSource {
   margin: 7px 6px 3px;
   color: #b6b7be;

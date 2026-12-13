@@ -4,7 +4,7 @@ import { captionsFor, combineDraft, editCaption } from './changes.js'
 import { composer } from './composer.js'
 import { installMarquee } from './marquee.js'
 import { installContext } from './context.js'
-import { clock, referenceKey, cueReference } from './references.js'
+import { clock, referenceKey, cueReference, visibleFrame } from './references.js'
 import { assetBin } from './library.js'
 import { timeline } from './timeline.js'
 import { monitor } from './monitor.js'
@@ -198,7 +198,11 @@ const readContext = () => ({
   state,
   draft,
   dirty,
-  frame: Math.round(viewer.time() * (state.analysis?.meta.fps || 30)),
+  frame: visibleFrame(
+    viewer.time(),
+    state.analysis?.meta.fps || 30,
+    view === 'cut' ? output()?.frames : state.analysis?.meta.frames
+  ),
 })
 const client = crypto.randomUUID()
 const chat = composer({

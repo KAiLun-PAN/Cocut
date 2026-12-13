@@ -146,9 +146,11 @@ test(
     assert.equal(ui.mimeType, 'text/html;profile=mcp-app')
     assert.deepEqual(ui._meta.ui.csp.frameDomains, [new URL(app.url).origin])
     assert.equal(ui._meta['openai/ui'].preferredDisplayMode, 'fullscreen')
-    const oldUri = 'ui://cocut/studio-0.12.0.html'
-    const cached = (await client.readResource({ uri: oldUri })).contents[0]
-    assert.deepEqual(cached, { ...ui, uri: oldUri })
+    for (const oldUri of ['ui://cocut/studio-0.12.0.html', 'ui://cocut/studio-0.15.0.html']) {
+      const cached = (await client.readResource({ uri: oldUri })).contents[0]
+      assert.deepEqual(cached, { ...ui, uri: oldUri })
+    }
+    await assert.rejects(client.readResource({ uri: 'ui://cocut/studio-0.16.0.html' }))
     await assert.rejects(client.readResource({ uri: 'ui://cocut/studio-unknown.html' }))
     const listedApps = (await client.listResources()).resources.filter((r) => r.uri.startsWith('ui://'))
     assert.deepEqual(
@@ -194,7 +196,10 @@ test(
     const frameHeader = { 'X-Cocut-Frame': new URL(frame).pathname.split('/').at(-1) }
     assert.ok((await (await get('state', { headers: frameHeader })).json()).desktop)
     assert.ok(!(await (await get('state', { headers: { 'X-Cocut-Frame': 'invalid' } })).json()).desktop)
-    assert.deepEqual(await studioStatus(root), {
+    const { panelActivity, ...baseStatus } = await studioStatus(root)
+    assert.ok(Date.parse(panelActivity.requestedAt))
+    assert.ok(Date.parse(panelActivity.servedAt))
+    assert.deepEqual(baseStatus, {
       studio: true,
       studioVersion: pkg.version,
       lastConnection: null,
@@ -280,6 +285,9 @@ test(
       assert(!JSON.stringify(shortcut).includes(file.resourceUri))
       assert(!JSON.stringify(shortcut).includes(job.id))
       assert.ok(Date.parse((await studioStatus(root)).lastViewer.requestedAt))
+      const { panelActivity: log } = await studioStatus(root)
+      assert.deepEqual(Object.keys(log).sort(), ['bridgeAt', 'launchAt', 'requestedAt', 'servedAt'])
+      assert.ok(Object.values(log).every((v) => new Date(v).toISOString() === v))
       for (const args of [
         { file, project: job.id },
         { file, follow: true },

@@ -1,6 +1,6 @@
 {
   "name": "@kailun-pan/cocut",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "description": "A local-first, observable parallel video editor and MCP server",
   "license": "MIT",
   "type": "module",
@@ -17,7 +17,11 @@
     "skills",
     "examples",
     "README.md",
+    "README.en.md",
     "INSTALL.md",
+    "SECURITY.md",
+    "docs/studio.md",
+    "docs/mcp.md",
     "LICENSE",
     "NOTICE.md",
     "third_party"
@@ -32,8 +36,8 @@
     "@ffmpeg-installer/ffmpeg": "1.1.0",
     "@ffprobe-installer/ffprobe": "2.1.2",
     "@modelcontextprotocol/sdk": "1.32.2",
-    "zod": "4.6.7",
-    "@napi-rs/canvas": "1.2.1"
+    "@napi-rs/canvas": "1.2.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "prettier": "^3.10.2"
@@ -57,5 +61,8 @@
     "speech",
     "ai-video-editor",
     "自动剪辑"
-  ]
+  ],
+  "optionalDependencies": {
+    "@crosscopy/clipboard": "0.3.6"
+  }
 }
