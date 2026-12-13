@@ -59,6 +59,15 @@ export function composer({
     group,
     seen,
     delivered,
+    mirrorId,
+    sourceLinked = false,
+    streamReady = false,
+    pairRequested = false,
+    autoPairTried = false,
+    browserAvailable = false,
+    canAttach = false,
+    presentation = false,
+    asDraft = false,
     offline = false,
     last = ''
   const host = embedded((event) => {
@@ -72,15 +81,21 @@ export function composer({
     }
     if (event?.type === 'capabilities') {
       canPin = event.pin
-      capabilities = { context: event.context, draft: canPin, fullscreen: event.fullscreen }
+      canAttach = event.context
+      presentation = !!event.presentation
+      capabilities = { context: event.context, draft: canPin, fullscreen: event.fullscreen, presentation }
       reportConnection()
+      connectPeer()
       paint()
     }
     if (event?.type === 'accepted' && connection) {
       const { kind, count } = event
       const id = project
+      const ack = { kind, count }
+      if (kind === 'selection' && mirrorId && event.selectionId === mirrorId)
+        ack.peer = { client, selectionId: mirrorId }
       connection = connection.then(async (connectionId) => {
-        if (connectionId) await api('desktop-accepted', { connectionId, kind, count }, id).catch(() => {})
+        if (connectionId) await api('desktop-accepted', { connectionId, ...ack }, id).catch(() => {})
         return connectionId
       })
     }
@@ -90,6 +105,7 @@ export function composer({
       event.count === rows().length
     ) {
       delivered = group
+      asDraft = event.kind === 'draft'
       status()
     }
     if (event?.type === 'error') {
@@ -106,6 +122,7 @@ export function composer({
         // The user can now send this explicit draft. Retain its exact editing
         // targets until the next selection without duplicating the host chips.
         delivered = group
+        asDraft = true
         last = pendingPin
         sync()
       }
@@ -121,11 +138,17 @@ export function composer({
         JSON.stringify(rows().map((x) => attachment(x).text)) !== JSON.stringify(event.previous)
       )
         return
-      const keep = new Set(event.keys)
-      live = live.filter((key) => keep.has(key))
-      pinned = pinned.filter((key) => keep.has(key))
-      if (!rows().length) last = JSON.stringify(blocks())
-      removed()
+      if (mirrorId) {
+        const id = mirrorId
+        api('desktop-restrict', { client, selectionId: id, keys: event.keys }, project).catch(() => {
+          if (id === mirrorId) {
+            peerMessage('mirror', {})
+            toast('网页选区已更新，请重新选择')
+          }
+        })
+        return
+      }
+      keepOnly(event.keys)
     }
   })
   document.body.classList.toggle('embedded', !!host)
@@ -143,23 +166,56 @@ export function composer({
   }
   function blocks() {
     const id = selectionId()
-    return rows().map((x) => attachment(x, id))
+    const picked = rows()
+    return picked.map((x, i) => attachment(x, id, picked.length > 1 ? i + 1 : undefined))
   }
   function status() {
     const n = rows().length,
       id = selectionId()
     $('refStatus').hidden = !n
     if (!n && list.matches?.(':popover-open')) list.hidePopover()
-    const label = offline ? '重连中' : seen === id ? '已读取' : delivered === id ? '已附加' : '已选'
+    const browser = !host && read().state.desktop && !sourceLinked
+    const label = offline
+      ? '重连中'
+      : delivered === id
+        ? presentation || asDraft
+          ? '已附加'
+          : '已同步'
+        : seen === id
+          ? '已读取'
+          : browser
+            ? '网页已选'
+            : '已选'
     badge.textContent = label + ' ' + n + ' 项'
     badge.title =
       '查看选区 · ' +
-      (seen === id
-        ? '对话工具已读取这组选区'
-        : delivered === id
+      (delivered === id
+        ? presentation || asDraft
           ? '对话已接收选区'
-          : '直接在对话中说「读取可剪选区」即可继续')
+          : '宿主已接收上下文，可能不显示标签'
+        : seen === id
+          ? 'Agent 已读取选区，输入框的引用需由对话面板接收'
+          : canAttach
+            ? '选区将同步到当前对话'
+            : '网页模式 · 打开当前对话右侧的「可剪 Cocut」应用可自动同步')
     badge.setAttribute('data-confirmed', String(!offline && (seen === id || delivered === id)))
+    const help = $('refSource')
+    help.hidden = !n || !browser
+    if (!help.hidden)
+      help.textContent =
+        '网页选区可供 Agent 读取。要在输入框看到引用，请从当前对话右上角的「＋」打开「可剪 Cocut」。'
+    $('linkSelection').hidden = !!(
+      n ||
+      !host ||
+      !canAttach ||
+      !streamReady ||
+      !read().state.desktop ||
+      !browserAvailable ||
+      pairRequested ||
+      read().dirty ||
+      restoredContext ||
+      handoff
+    )
   }
   function mode(on) {
     multiple = on
@@ -252,11 +308,23 @@ export function composer({
       )
         group = restoredId
       last = JSON.stringify(blocks())
-    } else toast('部分引用已变化，请重新选择')
+      delivered = group
+      asDraft = false
+    } else {
+      toast('部分引用已变化，请重新选择')
+      if (!live.length) {
+        // Clear this host's stale chips without claiming another live
+        // editor's selection on the currently open project.
+        paint()
+        publish()
+        return
+      }
+    }
     paint()
     sync()
   }
   function sync(selection) {
+    mirrorId = undefined
     const { state } = read()
     if (state.id && state.status !== 'working') {
       const { id, version, revision } = state
@@ -268,12 +336,95 @@ export function composer({
           if (project === id) toast(e.message)
         })
     }
+    publish()
+  }
+  function publish() {
     if (!host) return
     const content = blocks()
     const key = JSON.stringify(content)
     if (last === key) return
     last = key
     host({ type: 'context', content, selectionId: group })
+  }
+  function keepOnly(keys) {
+    const keep = new Set(keys)
+    live = live.filter((k) => keep.has(k))
+    pinned = pinned.filter((k) => keep.has(k))
+    if (host && !rows().length) last = JSON.stringify(blocks())
+    removed()
+  }
+  $('linkSelection').onclick = () => connectPeer(true)
+  async function connectPeer(manual = false) {
+    if (
+      !host ||
+      !canAttach ||
+      !streamReady ||
+      pairRequested ||
+      !project ||
+      !read().state.desktop ||
+      (!manual && (last || autoPairTried)) ||
+      rows().length ||
+      restoredContext ||
+      handoff ||
+      read().dirty
+    )
+      return
+    const route = new URLSearchParams(location.search).get('pair')
+    if (!manual && !route) return
+    autoPairTried = true
+    pairRequested = true
+    status()
+    try {
+      const id = project
+      const requested = manual ? (await api('state', null, id)).liveGroup : route
+      if (!requested || project !== id || rows().length || !streamReady || read().dirty) throw Error()
+      await api('desktop-pair', { client, selectionId: requested }, id)
+    } catch {
+      pairRequested = false
+      status()
+      toast('网页选区已变化，请在当前窗口选择')
+    }
+  }
+  function peerMessage(type, event) {
+    const { selectionId: id, refs = [] } = event
+    if (!host) {
+      if (type === 'restrict' && id === selectionId()) keepOnly(event.keys)
+      if (type === 'mirror-ack' && (!id || id === selectionId())) {
+        sourceLinked = !!id
+        presentation = !!event.presentation
+        delivered = id
+        status()
+      }
+      return
+    }
+    if (type === 'browser-selection' || event.ended) {
+      if (event.ended) pairRequested = false
+      browserAvailable = !!event.available
+      status()
+    }
+    if (type !== 'mirror' || !canAttach || (!id && !mirrorId)) return
+    // Pairing is read-only until this editor receives an explicit edit.
+    // Never post these rows back as a new selection or take its undo stack.
+    const valid =
+      id &&
+      !read().dirty &&
+      refs.length &&
+      refs.length <= maxRefs &&
+      refs.every(
+        (ref) =>
+          !ref.unsaved &&
+          index.some(
+            (x) => x.key === referenceKey(ref) && Object.entries(x.ref).every(([k, v]) => ref[k] === v)
+          )
+      )
+    if (!valid && !mirrorId) return
+    pinned = []
+    live = valid ? refs.map(referenceKey) : []
+    mirrorId = valid ? id : undefined
+    selectionId()
+    if (mirrorId) group = mirrorId
+    paint()
+    publish()
   }
   // A desktop launch is an explicit request to *draft*, never to send.
   // Defer it until this project's references have finished indexing.
@@ -327,6 +478,10 @@ export function composer({
     if (project !== data.state.id) {
       if (project && host && last) host({ type: 'context', content: [] })
       project = data.state.id
+      mirrorId = undefined
+      sourceLinked = false
+      pairRequested = false
+      browserAvailable = !!data.state.liveGroup && !data.state.references?.some((r) => r.unsaved)
       // The editor selection can outlive its chip. Never recreate a removed
       // attachment on reload or feed a different tab's draft to the MCP host.
       const requested = host && new URLSearchParams(location.search).get('selectionId')
@@ -385,6 +540,7 @@ export function composer({
     }
     paint()
     reportConnection()
+    connectPeer()
     receiveDraft()
     if (transfer && rows().length) sync(data.state.selection)
   }
@@ -404,6 +560,9 @@ export function composer({
     const next = referenceKey(ref)
     // Shift / Cmd / Ctrl extends the group. Earlier releases also stored pinned picks.
     const extend = next && ((multiple && event) || event?.metaKey || event?.ctrlKey || event?.shiftKey)
+    // Some hosts consume context after a send without a removal event.
+    // A deliberate click must be able to attach the same clip a second time.
+    if (next && !extend && event && rows().length === 1 && rows()[0].key === next) signature = undefined
     if (!extend) live = []
     if (extend && pinned.includes(next)) pinned = pinned.filter((k) => k !== next)
     else if (next && !pinned.includes(next)) {
@@ -444,7 +603,7 @@ export function composer({
     onReferences?.(list.map((row) => row.key))
     toggle.hidden = host ? !canPin : !annotation
     toggle.disabled = !!pendingPin || !list.length || read().state.status === 'working'
-    toggle.title = host ? '固定到当前对话草稿' : '引用到对话'
+    toggle.title = host ? '固定到当前对话草稿' : '手动添加网页标注'
     toggle.setAttribute('aria-label', toggle.title)
     const tray = $('mentions')
     if (list.length) {
@@ -475,9 +634,11 @@ export function composer({
     refresh,
     references: selected,
     selectionId,
+    peerMessage,
     flushed: () => writes,
     released(id) {
       if (id !== selectionId() || !rows().length) return
+      mirrorId = undefined
       live = []
       pinned = []
       paint()
@@ -492,14 +653,25 @@ export function composer({
       }
     },
     disconnected() {
+      streamReady = false
+      pairRequested = false
+      if (sourceLinked) {
+        sourceLinked = false
+        delivered = undefined
+      }
+      if (mirrorId) peerMessage('mirror', {})
       offline = true
       status()
     },
     reconnect() {
       offline = false
+      streamReady = true
+      browserAvailable = !!read().state.liveGroup && !read().state.references?.some((r) => r.unsaved)
+      connectPeer()
       status()
       const { state } = read()
-      if (rows().length && (!state.liveGroup || state.liveGroup === selectionId())) sync(state.selection)
+      if (!mirrorId && rows().length && (!state.liveGroup || state.liveGroup === selectionId()))
+        sync(state.selection)
     },
   }
 }

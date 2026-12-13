@@ -12,6 +12,7 @@ import { studio } from '../lib/studio.js'
 const help = `可剪 Cocut · local video editor
   cocut studio --app [--root media-directory] [--dry-run]
   cocut doctor --app [--root media-directory]
+  cocut shortcut --root media-directory [--project project-uuid] [--out directory]
   cocut studio [input.mp4] [--resume project-uuid] [--srt subtitles.srt] [--port 0] [--asr]
   cocut montage first.mp4 second.mp4 [...files] [--target 18] [--music scenic|soul|talk|off]
                      [--aspect auto|landscape|portrait|square] [--out directory]
@@ -104,6 +105,13 @@ async function main() {
     (!(command === 'install' || (command === 'studio' && v.app)) || !v['follow-workspace'].trim())
   )
     throw Error('Choose a workspace directory with install or studio --app')
+  if (command === 'shortcut') {
+    if (file || !v.root || Object.keys(v).some((key) => !['root', 'project', 'out'].includes(key)))
+      throw Error('Use cocut shortcut --root media-directory [--project project-uuid] [--out directory]')
+    const { writeShortcut } = await import('../lib/desktop.js')
+    console.log(await writeShortcut(v.root, resolve(v.out || '.'), v.project))
+    return
+  }
   if (v.app && command === 'doctor') {
     const { desktopStatus } = await import('../lib/desktop.js')
     console.log(JSON.stringify(await desktopStatus(v.root || process.cwd()), null, 2))

@@ -12,7 +12,7 @@
 
 先打开一个只放剪辑素材的项目，把下面这句话发给本机 Agent 即可。支持 Codex、Claude Code、新版 OpenClaw 和其他本机 stdio MCP 客户端。
 
-> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.13.0/INSTALL.md 给当前 Agent 安装可剪 MCP，素材只用当前目录。支持时启用本项目的选区跟随。用自带样片验证，打开剪辑台给我看。
+> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.14.0/INSTALL.md 给这个 Agent 安装可剪，只接当前项目。支持时打开当前对话的可剪面板，用自带样片验证单选和多选引用。
 
 [安装与撤销](INSTALL.md) · [15 秒四项选区试剪对照](https://github.com/KAiLun-PAN/Cocut/releases/download/v0.13.0/Cocut-0.13.0-selection.mp4)
 
@@ -66,6 +66,7 @@ cocut studio wide.mp4 detail.mov end.webm --target 16
 
 | 使用方式 | 选区怎样进入对话 |
 | --- | --- |
+| Codex 桌面端 | 在当前对话右侧的 **＋** 中打开 **可剪 Cocut**。支持引用的客户端会分别收到每一项。在左下角的 **＋** 里搜索素材可手动添加单条消息的引用。参见[安装和排查](docs/studio.md#在-codex-里全屏剪辑) |
 | 支持 MCP Apps 的客户端 | 在对话里请 Agent 调用 `swarm_studio`。宿主支持选区上下文时，点选会同步到对话。已有剪辑窗口时可请求 `follow=true`，在小面板点 **跟随本机选区** |
 | Codex、Claude Code 项目钩子 | 安装时选择开启。完成宿主要求的信任审核后，提交消息时附带本工作目录最近的选区编号和帧范围。不会自动发消息，发送前也可能看不到标签 |
 | 其他 MCP 或 WebMCP 客户端 | 在原对话说“读取可剪选区”，调用 `swarm_selection` 或 `cocut_selection`。支持资源选择的客户端还能选 `cocut://selection/current` |
@@ -73,13 +74,13 @@ cocut studio wide.mp4 detail.mov end.webm --target 16
 **手动注册 MCP**　安装 CLI 后，在素材目录选择一条。`--follow-workspace .` 可选。使用共享模式时，首个 MCP 连接启动剪辑台，同目录后续连接可以复用。安装后重新连接宿主。
 
 ~~~sh
-cocut install codex --root . --follow-workspace .
+cocut install codex --app --root .
 cocut install claude --root . --follow-workspace .
 cocut install openclaw --root .
 cocut install stdio --root .
 ~~~
 
-若只想连接已启动的剪辑台，加 `--connect`。要在 Codex 的插件菜单里打开，另有 [Codex 本机插件](docs/studio.md#在-codex-里全屏剪辑)。全屏、原生标签和应用权限取决于宿主。[MCP 接口和兼容说明](docs/mcp.md) · [Agent 操作指南](skills/cocut/SKILL.md)
+只使用 Codex CLI 时可运行 `cocut install codex --root .`。已启动的剪辑台可以用 `--connect` 连接。全屏和输入框的呈现由宿主控制。[MCP 接口和兼容说明](docs/mcp.md) · [Agent 操作指南](skills/cocut/SKILL.md)
 
 ## 怎么并行
 

@@ -1,6 +1,7 @@
 node_modules/
 .Cocut/
 .cocut/
+*.cocut
 .codex/hooks.json
 .claude/settings.local.json
 runs/

@@ -10,7 +10,7 @@ The sample replay reconstructs 45 recorded editing operations in 15.75 seconds. 
 
 Open a dedicated media project in your agent and paste this request.
 
-> Install Cocut MCP for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.13.0/INSTALL.md. Restrict media to this project, enable selection follow here where supported, verify with the bundled demo and open the editor.
+> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.14.0/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify single and multiple selections with the bundled sample.
 
 [Install and remove](INSTALL.md) · [Watch a 15-second edit across four selections](https://github.com/KAiLun-PAN/Cocut/releases/download/v0.13.0/Cocut-0.13.0-selection.mp4)
 
@@ -65,13 +65,13 @@ Keep the terminal open. Ask Codex to open Cocut in the current conversation, or 
 After installing the CLI, run one line from the media folder. The final command prints the JSON for other local clients.
 
 ~~~sh
-cocut install codex --root . --follow-workspace .
+cocut install codex --app --root .
 cocut install claude --root . --follow-workspace .
 cocut install openclaw --root .
 cocut install stdio --root .
 ~~~
 
-Reconnect your agent and open `swarm_studio`. Use Shift, Cmd, Ctrl or **多选** to select up to eight items. Click the count to review or remove them. Keep the conversation in the host. In clients with MCP Apps context support, a click updates the conversation. To keep an existing browser timeline, request `swarm_studio` with `follow=true` and choose **跟随本机选区** in the companion panel. In a plain MCP client, ask the agent to read `swarm_selection`. The optional `--follow-workspace .` installs a project submit hook. Review it in the host. Context added on submission may have no visible chip.
+In Codex desktop, restart after a local plugin update and choose **可剪 Cocut** in the thread’s new-tab menu. A supported composer can show separate references. The composer’s own **+** menu is for manual mentions. In other MCP Apps hosts, open `swarm_studio`. Use Shift, Cmd, Ctrl or **多选** to select up to eight items. Click the count to review or remove them. Keep the conversation in the host. In clients with MCP Apps context support, a click updates the conversation. To keep an existing browser timeline, request `swarm_studio` with `follow=true` and choose **跟随本机选区** in the companion panel. In a plain MCP client, ask the agent to read `swarm_selection`. The optional `--follow-workspace .` installs a project submit hook. Review it in the host. Context added on submission may have no visible chip.
 
 The same MCP session can receive independent role patches concurrently. One coordinator validates locks, revision numbers, caption edges, and a source-to-output frame map. A verified export adds a new version. Use the [MCP guide](docs/mcp.md) or run `npm test` for an executable example. The optional local model mode makes one request for `--agents solo` or three concurrent requests for `--agents team`. A fourth request can select emphasis from eligible caption IDs in `studio` style. Multiple pointers visualize operations at a readable cadence. They do not count model calls or expose private reasoning.
 

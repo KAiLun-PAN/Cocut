@@ -98,7 +98,7 @@ function fixture(
   }
   const api = async (route, data, id) => {
     writes.push(structuredClone({ route, data, id }))
-    return route === 'desktop-ready' ? { connectionId: 'session' } : {}
+    return route === 'desktop-ready' ? { connectionId: 'session' } : route === 'state' ? state : {}
   }
   if (restore) Object.assign(state, restore(references(read())))
   const chat = composer({
@@ -118,7 +118,7 @@ function fixture(
   const notify = (type, event) => port.onmessage({ data: { type, ...event } })
   const mount = () => {
     connect({ source: window.parent, data: 'cocut:connect', ports: [port] })
-    notify('capabilities', { context: true, pin: true, fullscreen: true })
+    notify('capabilities', { context: true, pin: true, fullscreen: true, presentation: true })
   }
   chat.refresh()
   if (embedded && !early) mount()
@@ -144,6 +144,22 @@ function fixture(
     toasts,
   }
 }
+
+test('each selected item has its own named composer group before any draft or send', async (t) => {
+  const { chat, contexts, intro, bell, cues, messages, notify, keys } = fixture(t)
+  chat.select(intro)
+  assert.match(contexts().at(-1).content[0]._meta['openai/group'].title, /V2.*intro/)
+  chat.select(bell, { shiftKey: true })
+  chat.select(cues[2], { metaKey: true })
+  const { content, selectionId } = contexts().at(-1)
+  assert.equal(new Set(content.map((x) => x._meta['openai/group'].title)).size, 3)
+  assert(content.every((x) => JSON.parse(x.text).selectionId === selectionId))
+  assert(!messages.some((m) => m.type === 'pin'))
+  notify('removed', { keys: ['clip/bell'], previous: content.map((x) => x.text) })
+  assert.deepEqual(keys(), ['bell'])
+  assert.notEqual(contexts().at(-1).selectionId, selectionId)
+  assert.equal(contexts().at(-1).content.length, 1)
+})
 
 test('temporary selection replaces a cross-track group, even during an in-flight draft', async (t) => {
   const { chat, notify, get, intro, bell, cues, keys, messages, writes } = fixture(t)
@@ -242,11 +258,12 @@ test('host restoration verifies every media revision and respects a later click 
 })
 
 test('a current host attachment remounts once without echoing or reviving a cleared item', (t) => {
-  const { chat, read, state, notify, keys, contexts } = fixture(t)
+  const { chat, read, state, notify, keys, contexts, get } = fixture(t)
   const intro = references(read()).find((x) => x.ref.clip === 'intro')
   notify('restore', { refs: [intro.ref] })
   assert.deepEqual(keys(), ['intro'])
   assert.equal(contexts().length, 0)
+  assert.equal(get('readState').textContent, '已附加 1 项')
   notify('removed', { keys: [], previous: [attachment(intro).text] })
   chat.refresh()
   assert.deepEqual(keys(), [])
@@ -254,6 +271,16 @@ test('a current host attachment remounts once without echoing or reviving a clea
   state.revision++
   chat.refresh()
   assert.deepEqual(contexts().at(-1).content, [])
+})
+
+test('stale context from another project cannot deselect a clip in the current project', async (t) => {
+  const { chat, read, notify, writes, keys, contexts } = fixture(t)
+  const ref = references(read()).find((x) => x.ref.clip === 'intro').ref
+  notify('restore', { refs: [{ ...ref, project: randomUUID() }], selectionId: randomUUID() })
+  await chat.flushed()
+  assert.deepEqual(keys(), [])
+  assert.deepEqual(contexts().at(-1).content, [])
+  assert(!writes.some((w) => w.route === 'references'))
 })
 
 test('in-place edits and undo refresh both references without recreating a dismissed one', async (t) => {
@@ -503,4 +530,136 @@ test('removing a focused chip also clears the inspector but keeps other referenc
   await chat.flushed()
   assert.equal(state.selection, null)
   assert.deepEqual(writes.at(-1).data.refs, [])
+})
+
+test('a fresh click reattaches a consumed item even if the host did not send a clear event', async (t) => {
+  const { chat, notify, keys, contexts, intro, get, writes } = fixture(t)
+  chat.select(intro, {})
+  const old = contexts().at(-1)
+  notify('accepted', { kind: 'selection', selectionId: old.selectionId, count: 1 })
+  assert.equal(get('readState').textContent, '已附加 1 项')
+  chat.select(intro, {})
+  const next = contexts().at(-1)
+  assert.notEqual(next.selectionId, old.selectionId)
+  notify('removed', { previous: old.content.map((x) => x.text), keys: [] })
+  notify('accepted', { kind: 'selection', selectionId: old.selectionId, count: 1 })
+  assert.equal(get('readState').textContent, '已选 1 项')
+  assert.deepEqual(keys(), ['intro'])
+  notify('removed', { previous: next.content.map((x) => x.text), keys: [] })
+  assert.deepEqual(keys(), [])
+  chat.select(intro, {})
+  assert.equal(contexts().length, 3)
+  await chat.flushed()
+  assert.equal(writes.at(-1).data.selectionId, contexts().at(-1).selectionId)
+})
+
+test('an app tab follows its browser without taking over its references or replaying stale removals', async (t) => {
+  const client = randomUUID(),
+    first = randomUUID()
+  const { chat, read, notify, writes, contexts, keys, bell, get, mount } = fixture(t, {
+    client,
+    early: true,
+    restore(rows) {
+      return {
+        desktop: true,
+        liveGroup: first,
+        references: rows.filter((x) => x.ref.clip).map((x) => x.ref),
+      }
+    },
+  })
+  const refs = references(read())
+    .filter((x) => x.ref.clip)
+    .map((x) => x.ref)
+  globalThis.location.search = '?pair=' + first
+  chat.reconnect()
+  assert.equal(writes.length, 0)
+  mount()
+  assert.deepEqual(
+    writes.map((x) => x.route),
+    ['desktop-ready', 'desktop-pair']
+  )
+  assert.deepEqual(writes[1].data, { client, selectionId: first })
+  chat.peerMessage('mirror', { selectionId: first, refs })
+  assert.deepEqual(keys(), ['intro', 'bell'])
+  assert.equal(contexts().at(-1).selectionId, first)
+  assert.equal(contexts().at(-1).content.length, 2)
+  const previous = contexts()
+    .at(-1)
+    .content.map((x) => x.text)
+  notify('accepted', { selectionId: first, count: 2, kind: 'selection' })
+  await setImmediate()
+  assert.deepEqual(writes.at(-1).data.peer, { client, selectionId: first })
+  assert.equal(get('readState').textContent, '已附加 2 项')
+  chat.reconnect()
+  notify('removed', { previous, keys: ['clip/bell'] })
+  assert.deepEqual(writes.at(-1).data, { client, selectionId: first, keys: ['clip/bell'] })
+  const next = randomUUID()
+  chat.peerMessage('mirror', { selectionId: next, refs: refs.slice(1) })
+  notify('removed', { previous, keys: [] })
+  assert.equal(writes.filter((w) => w.route === 'desktop-restrict').length, 1)
+  assert.equal(contexts().at(-1).selectionId, next)
+  assert.deepEqual(keys(), ['bell'])
+  chat.peerMessage('mirror', {})
+  assert.deepEqual(keys(), [])
+  assert.deepEqual(contexts().at(-1).content, [])
+  await chat.flushed()
+  assert(!writes.some((x) => x.route === 'references'))
+  chat.select(bell, { type: 'click' })
+  await chat.flushed()
+  assert.equal(writes.at(-1).route, 'references')
+  assert.notEqual(writes.at(-1).data.selectionId, next)
+})
+
+test('a browser only shows attached after a matching host reply and ignores an older dismissal', async (t) => {
+  const { chat, keys, intro, bell, get, writes } = fixture(t, {
+    embedded: false,
+    restore: () => ({ desktop: true }),
+  })
+  chat.select(intro, {})
+  const old = chat.selectionId()
+  assert.equal(get('readState').textContent, '网页已选 1 项')
+  chat.peerMessage('mirror-ack', { selectionId: old, presentation: true })
+  assert.equal(get('readState').textContent, '已附加 1 项')
+  chat.select(bell, { shiftKey: true })
+  const id = chat.selectionId()
+  chat.peerMessage('restrict', { selectionId: old, keys: [] })
+  assert.deepEqual(keys(), ['intro', 'bell'])
+  chat.peerMessage('mirror-ack', { selectionId: old })
+  assert.notEqual(get('readState').textContent, '已附加 2 项')
+  chat.peerMessage('mirror-ack', { selectionId: id, presentation: true })
+  assert.equal(get('readState').textContent, '已附加 2 项')
+  chat.peerMessage('restrict', { selectionId: id, keys: ['clip/bell'] })
+  assert.deepEqual(keys(), ['bell'])
+  await chat.flushed()
+  assert.notEqual(writes.at(-1).data.selectionId, id)
+  assert.equal(writes.at(-1).data.refs.length, 1)
+  chat.peerMessage('mirror-ack', {})
+  assert.equal(get('readState').textContent, '网页已选 1 项')
+})
+
+test('a compatible text-only host cannot claim that composer chips are available', (t) => {
+  const { chat, notify, contexts, get, intro } = fixture(t)
+  notify('capabilities', { pin: false, context: true, fullscreen: true, presentation: false })
+  chat.select(intro, {})
+  notify('accepted', { kind: 'selection', selectionId: contexts().at(-1).selectionId, count: 1 })
+  assert.equal(get('readState').textContent, '已同步 1 项')
+  assert.match(get('readState').title, /可能不显示标签/)
+})
+test('pairing after the browser starts uses its latest selection and only follows after a click', async (t) => {
+  const { chat, state, writes, get, mount } = fixture(t, { early: true })
+  state.desktop = true
+  mount()
+  chat.reconnect()
+  assert(get('linkSelection').hidden)
+  chat.peerMessage('browser-selection', { available: true })
+  assert(!get('linkSelection').hidden)
+  assert(!writes.some((w) => w.route === 'desktop-pair'))
+  state.liveGroup = randomUUID()
+  await get('linkSelection').onclick()
+  assert.equal(writes.at(-1).route, 'desktop-pair')
+  assert.equal(writes.at(-1).data.selectionId, state.liveGroup)
+  assert(get('linkSelection').hidden)
+  chat.peerMessage('mirror', { ended: true })
+  chat.peerMessage('browser-selection', { available: true })
+  assert(!get('linkSelection').hidden)
 })

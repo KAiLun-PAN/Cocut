@@ -54,8 +54,13 @@ async function api(route, payload, id) {
     payload || route === 'selection'
       ? { method: 'POST', headers: { 'X-Cocut': '1' }, body: JSON.stringify(payload) }
       : {}
-  if (payload && ['desktop-ready', 'desktop-take', 'desktop-accepted'].includes(route))
+  if (
+    document.body.classList.contains('embedded') &&
+    (route.startsWith('desktop-') || route === 'references' || route === 'state')
+  ) {
+    init.headers ??= {}
     init.headers['X-Cocut-Frame'] = location.pathname.split('/').at(-1)
+  }
   const r = await fetch(q(route, id), init),
     data = await r.json()
   if (!r.ok) throw Object.assign(Error(data.error || '操作失败'), { status: r.status })
@@ -1354,6 +1359,10 @@ channel.onmessage = (msg) => {
   }
   if (type === 'released') {
     if (id === clientId) chat.released(event.selectionId)
+    return
+  }
+  if (['mirror', 'mirror-ack', 'restrict', 'browser-selection'].includes(type)) {
+    if (id === clientId) chat.peerMessage(type, event)
     return
   }
   if (type === 'asset' || type === 'selection') {

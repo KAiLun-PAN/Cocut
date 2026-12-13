@@ -45,7 +45,13 @@ test('local desktop catalog binds only the chosen directory and dry run does not
   const cfg = files['plugins/cocut/mcp.json']
   const transport = cfg.mcpServers['cocut-studio']
   assert.equal(transport.command, 'node')
-  assert.deepEqual(transport.args, ['${PLUGIN_ROOT}/studio-link.mjs', dir])
+  assert.deepEqual(transport.env, { COCUT_HOME: dir })
+  assert.deepEqual(transport.args, [bin, 'mcp', '--root', dir, '--share'])
+  assert.deepEqual(desktopManifest(dir, true)['plugins/cocut/mcp.json'].mcpServers['cocut-studio'].args, [
+    '${PLUGIN_ROOT}/studio-link.mjs',
+    dir,
+    '--panel',
+  ])
   assert.ok(!JSON.stringify(files).includes('127.0.0.1'))
   assert.equal(await desktopInstalled(dir), false)
   await mkdir(directory, { recursive: true })

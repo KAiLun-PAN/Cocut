@@ -12,7 +12,15 @@ const content = ['intro', 'end'].map((clip) =>
 )
 
 // Run the shipped MCP App under a tiny JSON-RPC host. Never open a real user's chat.
-async function harness({ messaging = true, decline = false, hostContext, mirror, fallback } = {}) {
+async function harness({
+  messaging = true,
+  decline = false,
+  hostContext,
+  mirror,
+  fallback,
+  file,
+  individual,
+} = {}) {
   const requests = [],
     events = [],
     accepted = [],
@@ -48,18 +56,34 @@ async function harness({ messaging = true, decline = false, hostContext, mirror,
       requests.push(structuredClone(message))
       if (id === undefined) return
       const hostCapabilities = {
-        ...(mirror ? { serverResources: {} } : {}),
-        experimental: messaging ? { 'openai/message': {} } : {},
+        ...(mirror || file ? { serverResources: {} } : {}),
+        ...(file?.resume && !file.readOnly ? { serverTools: {} } : {}),
+        experimental: {
+          ...(messaging ? { 'openai/message': {} } : {}),
+          ...(file && !file.denied ? { 'openai/resource': {} } : {}),
+          ...(individual ? { 'openai/modelContext': {} } : {}),
+        },
         updateModelContext: { text: {} },
       }
       const result =
         method === 'ui/initialize'
           ? { hostCapabilities, hostContext }
           : method === 'resources/read'
-            ? { contents: [{ uri: message.params.uri, text: JSON.stringify(mirror) }] }
+            ? {
+                contents: [
+                  {
+                    uri: message.params.uri,
+                    ...(file && message.params.uri === file.resourceUri
+                      ? file.document
+                      : { text: JSON.stringify(file?.selection || mirror) }),
+                  },
+                ],
+              }
             : method === 'ui/update-model-context'
               ? { _meta: { 'openai/modelContext': { updateId: 'context-' + id } } }
-              : {}
+              : method === 'tools/call' && file?.resumeError
+                ? { isError: true }
+                : {}
       queueMicrotask(() =>
         incoming(
           method === 'ui/message' && decline
@@ -98,6 +122,7 @@ async function harness({ messaging = true, decline = false, hostContext, mirror,
     },
     parent,
     URL,
+    atob,
     MessageChannel: class {
       port1 = editor
       port2 = {}
@@ -128,6 +153,17 @@ async function harness({ messaging = true, decline = false, hostContext, mirror,
   }
   incoming(launch, {})
   assert.equal(editor.onmessage, undefined)
+  if (file) {
+    launch.params._meta['cocut/file'] = true
+    if (file.resume) launch.params._meta['cocut/resume'] = true
+    incoming({
+      method: 'ui/notifications/tool-input',
+      params: { arguments: { file: { name: 'test.cocut', resourceUri: file.resourceUri } } },
+    })
+    incoming(launch)
+    await setImmediate()
+    return { editorSrc, requests, control, editor, events }
+  }
   incoming(launch)
   if (mirror) return { control, requests, incoming, step: () => tick(), editor, events, timeout, launch }
   const act = async (type, items = content, note) => {
@@ -138,6 +174,70 @@ async function harness({ messaging = true, decline = false, hostContext, mirror,
   assert.equal(events[0].pin, messaging)
   return { requests, accepted, events, act, incoming, style, resize, window, editorSrc }
 }
+
+test('a desktop shortcut reads only the opened file and the specified live project', async () => {
+  const project = '01234567-89ab-4def-b012-3456789abcde'
+  const selectionId = '11234567-89ab-4def-b012-3456789abcde'
+  const resourceUri = 'host-resource://local-handle'
+  const text = JSON.stringify({ cocut: 1, project })
+  const selection = { project, live: true, selectionId, references: [{ asset: 'main', project }] }
+  const file = { resourceUri, document: { text }, selection }
+  for (const document of [{ text }, { blob: Buffer.from(text).toString('base64') }]) {
+    const { requests, editorSrc } = await harness({ file: { ...file, document } })
+    const reads = requests.filter((r) => r.method === 'resources/read').map((r) => r.params)
+    assert.deepEqual(reads, [
+      { uri: resourceUri, _meta: { 'openai/resource': { representation: 'text' } } },
+      { uri: 'cocut://projects/' + project + '/selection' },
+    ])
+    const url = new URL(editorSrc)
+    assert.deepEqual(Object.fromEntries(url.searchParams), { project, pair: selectionId })
+    assert(!url.href.includes(resourceUri))
+    assert(!requests.some((r) => r.method === 'tools/call'))
+    assert(!requests.some((r) => r.method === 'ui/message'))
+  }
+  const dirty = await harness({
+    file: { ...file, selection: { ...selection, references: [{ unsaved: true, project }] } },
+  })
+  assert(!new URL(dirty.editorSrc).searchParams.has('pair'))
+  for (const edit of [
+    { denied: true },
+    { document: { text: 'invalid' } },
+    { document: { text: '{"cocut":1,"project":"../other"}' } },
+    { selection: { project: 'other' } },
+  ]) {
+    const { editorSrc, control } = await harness({ file: { ...file, ...edit } })
+    assert.equal(editorSrc, undefined)
+    assert.match(control('info').textContent, /无法打开/)
+  }
+})
+
+test('cold file launch resumes the validated project through a capable host only', async () => {
+  const project = '01234567-89ab-4def-b012-3456789abcde'
+  const file = {
+    resourceUri: 'host-resource://local-handle',
+    resume: true,
+    document: { text: JSON.stringify({ cocut: 1, project }) },
+    selection: { project, live: false, references: [] },
+  }
+  const { requests, editorSrc } = await harness({ file })
+  assert.equal(new URL(editorSrc).searchParams.get('project'), project)
+  assert.deepEqual(
+    requests.filter((r) => r.method === 'tools/call').map((r) => r.params),
+    [{ name: 'swarm_resume', arguments: { project } }]
+  )
+  const failed = await harness({ file: { ...file, resumeError: true } })
+  assert.equal(failed.editorSrc, undefined)
+  assert.equal(failed.requests.at(-1).method, 'tools/call')
+  for (const overrides of [
+    { readOnly: true },
+    { denied: true },
+    { document: { text: JSON.stringify({ cocut: 1, project, path: '/other' }) } },
+    { document: { text: JSON.stringify({ cocut: 1, project: '../other' }) } },
+  ]) {
+    const attempt = await harness({ file: { ...file, ...overrides } })
+    assert(!attempt.requests.some((r) => r.method === 'tools/call'))
+  }
+})
 
 test('embedded selection is removable and pinning requests only the unsent active draft', async () => {
   const { act, incoming, requests, events, accepted } = await harness()
@@ -231,7 +331,13 @@ test('a deep link passes only a single use handle to the matching frame and neve
     'openai/deepLink': { url: '/open/' + project + '/' + token },
   }
   const { events, editorSrc, incoming, act, requests } = await harness({ hostContext })
-  assert.deepEqual(events[0], { type: 'capabilities', pin: true, context: true, fullscreen: true })
+  assert.deepEqual(events[0], {
+    type: 'capabilities',
+    pin: true,
+    context: true,
+    fullscreen: true,
+    presentation: false,
+  })
   const src = new URL(editorSrc)
   assert.equal(src.searchParams.get('project'), project)
   assert.ok(!src.href.includes(token))
@@ -312,6 +418,7 @@ test('a resource-only panel mirrors one exact project with one removable chip an
     'cocut://projects/' + project + '/selection'
   )
   assert.equal(updates().length, 1)
+  assert.match(control('info').textContent, /已同步 1 项/)
   assert.doesNotMatch(updates()[0].params.content[0].text, /PRIVATE/)
   assert.equal(JSON.parse(updates()[0].params.content[0].text).references[0].clip, 's0')
   await step()
@@ -382,4 +489,49 @@ test('a slow iframe cannot turn explicit local follow into an empty restore or s
   assert.deepEqual(updates().at(-1).params.content, [])
   assert.equal(control('picks').rows.length, 0)
   assert.ok(!requests.some((r) => r.method === 'ui/message'))
+})
+
+test('native follow shows distinct popovers, consumes dismissals and rearms on the next selection', async () => {
+  const project = 'fe3f872c-36ba-453c-a2ea-60dbf56f4b4d'
+  const mirror = {
+    project,
+    selectionId: 'ff693c3b-b8b2-4d3a-996a-c861b44f92fd',
+    live: true,
+    references: ['s1', 's2', 's3'].map((clip) => ({
+      asset: 'main',
+      name: 'PRIVATE.mov',
+      track: 'v1',
+      at: 23,
+      frames: 42,
+      clip,
+      version: 3,
+    })),
+  }
+  const { control, requests, incoming, step } = await harness({ mirror, individual: true })
+  const follow = control('follow')
+  await follow.onclick()
+  const updates = () => requests.filter((r) => r.method === 'ui/update-model-context')
+  const items = updates()[0].params.content
+  assert.equal(items.length, 3)
+  assert.notEqual(items[0]._meta['openai/group'].title, items[1]._meta['openai/group'].title)
+  assert(
+    items.every((i) => !i.text.includes('PRIVATE') && JSON.parse(i.text).selectionId === mirror.selectionId)
+  )
+  const change = (value) =>
+    incoming({ method: 'ui/notifications/host-context-changed', params: { 'openai/modelContext': value } })
+  const plain = items.map(({ type, text }) => ({ type, text }))
+  change({ updateId: 'remove-1', content: plain.slice(1) })
+  assert.equal(control('picks').rows.length, 2)
+  change({ updateId: 'remove-2', content: plain.slice(2) })
+  assert.equal(control('picks').rows.length, 1)
+  assert.equal(control('picks').rows[0].textContent, items[2]._meta['openai/title'])
+  change(null)
+  assert.equal(control('picks').rows.length, 0)
+  await step()
+  assert.equal(updates().length, 1)
+  mirror.selectionId = 'b6c4364f-89a7-4a8f-8199-97732791c500'
+  await step()
+  assert.equal(updates().at(-1).params.content.length, 3)
+  assert.equal(updates().length, 2)
+  assert(!requests.some((r) => r.method === 'ui/message'))
 })

@@ -191,7 +191,7 @@
         call('ui/open-link', { url: studio }).catch(() => fail('请在桌面端允许访问本机剪辑台。'))
       // Some MCP hosts can read same-server resources but cannot nest a
       // loopback iframe. An explicit opt-in mirrors this project's live group.
-      // One removable chip keeps the host and the referenced group atomic.
+      // Rich hosts can present each item. Other clients receive one compact group.
       let watching, wake, attached, project
       const canUpdate = () =>
         !!(hostCaps?.updateModelContext?.text || hostCaps?.experimental?.['openai/modelContext'])
@@ -202,6 +202,49 @@
         follow.textContent = '跟随本机选区'
         follow.setAttribute('aria-pressed', 'false')
         picks.replaceChildren()
+      }
+      const individual = () => !!hostCaps?.experimental?.['openai/modelContext']
+      function followContent(refs, selectionId) {
+        const ranges = refs.map(
+          ({ asset, clip, track, at, frames, from, cue, mediaRevision, revision, version }) => ({
+            asset,
+            clip,
+            track,
+            at,
+            frames,
+            from,
+            cue,
+            mediaRevision,
+            revision,
+            version,
+          })
+        )
+        if (!individual())
+          return [
+            {
+              type: 'text',
+              text: JSON.stringify({ project, selectionId, references: ranges }),
+              _meta: {
+                'openai/title': '可剪 · 已选 ' + refs.length + ' 项',
+                'openai/description': '当前工程选区',
+              },
+            },
+          ]
+        return ranges.map((range, i) => {
+          const name = range.cue != null ? '字幕 ' + range.cue : refs[i].name || '素材'
+          const title = range.track ? range.track.toUpperCase() + ' · ' + range.at + ' 帧 · ' + name : name
+          return {
+            type: 'text',
+            text: JSON.stringify({ cocut: { project, ...range }, selectionId }),
+            _meta: {
+              'openai/title': title,
+              'openai/group': { title: (refs.length > 1 ? i + 1 + ' · ' : '') + title },
+              'openai/description': range.track
+                ? range.at + ' – ' + (range.at + range.frames) + ' 帧'
+                : '素材库',
+            },
+          }
+        })
       }
       async function mirror(run) {
         if (!run || watching !== run) return
@@ -217,46 +260,7 @@
             const key = refs.length ? value.selectionId : null
             if (attached !== key) {
               if (key || attached) {
-                const content = key
-                  ? [
-                      {
-                        type: 'text',
-                        text: JSON.stringify({
-                          project,
-                          selectionId: key,
-                          references: refs.map(
-                            ({
-                              asset,
-                              clip,
-                              track,
-                              at,
-                              frames,
-                              from,
-                              cue,
-                              mediaRevision,
-                              revision,
-                              version,
-                            }) => ({
-                              asset,
-                              clip,
-                              track,
-                              at,
-                              frames,
-                              from,
-                              cue,
-                              mediaRevision,
-                              revision,
-                              version,
-                            })
-                          ),
-                        }),
-                        _meta: {
-                          'openai/title': '可剪 · 已选 ' + refs.length + ' 项',
-                          'openai/description': '当前工程选区',
-                        },
-                      },
-                    ]
-                  : []
+                const content = key ? followContent(refs, key) : []
                 const write = queue.then(async () => {
                   if (watching !== run) return
                   await update(content)
@@ -277,7 +281,7 @@
                 picks.append(row)
               }
               info.textContent = key
-                ? '已附加 ' + refs.length + ' 项 · 在对话里说怎么剪'
+                ? (individual() ? '已附加 ' : '已同步 ') + refs.length + ' 项 · 在对话里说怎么剪'
                 : '在本机剪辑台选中素材、片段或字幕'
             }
           }
@@ -329,12 +333,40 @@
         if (updates.size > 64) updates.delete(updates.values().next().value)
       }
       function changed(context) {
-        if (context && (!Array.isArray(context.content) || updates.has(context.updateId))) return
+        if (
+          context &&
+          (updates.has(context.updateId) ||
+            (!Array.isArray(context.content) && (context.content !== undefined || !context.updateId)))
+        )
+          return
         const content = context?.content || []
         if (content.length > 8 || content.some((x) => x?.type !== 'text' || !refKey(x))) return
         remember(context?.updateId)
         if (!ready) {
-          if (watching && attached && !content.length) {
+          if (watching && attached && individual()) {
+            // A sent or dismissed group must stay gone. Keep watching for
+            // the next deliberate click, including a repeat of the same clip.
+            const remaining = content.map((item) => current.find((old) => old.text === item.text))
+            if (
+              remaining.length >= current.length ||
+              remaining.includes(undefined) ||
+              new Set(remaining).size !== remaining.length
+            )
+              return
+            picks.replaceChildren()
+            for (const item of remaining) {
+              const row = document.createElement('li')
+              row.textContent = item._meta['openai/title']
+              picks.append(row)
+            }
+            // The host can omit presentation metadata on later notifications.
+            // Preserve the originals for a second partial dismissal.
+            current = remaining
+            info.textContent = content.length
+              ? '保留 ' + content.length + ' 项 · 仅引用对话中保留的内容'
+              : '在本机剪辑台重新选择即可继续'
+            return
+          } else if (watching && attached && !content.length) {
             endFollow()
             info.textContent = '对话已清除引用，跟随已暂停。'
           }
@@ -377,6 +409,7 @@
             type: 'capabilities',
             pin: !!hostCaps?.experimental?.['openai/message'],
             context: canUpdate(),
+            presentation: individual(),
             fullscreen,
           })
           if (current.length && !requested) {
@@ -448,6 +481,66 @@
         port = frame = undefined
         ready = false
       }
+      // Desktop owns the opaque file handle. Only read the exact input of
+      // this viewer, never a URL or local path from its document or a tool.
+      let fileInput, launch
+      const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
+      async function openShortcut(result, file, ticket) {
+        if (
+          !hostCaps?.experimental?.['openai/resource'] ||
+          typeof file?.resourceUri !== 'string' ||
+          !file.resourceUri.trim() ||
+          !/\.cocut$/i.test(file.name)
+        )
+          throw Error('File access unavailable')
+        const uri = file.resourceUri
+        const read = await call('resources/read', {
+          uri,
+          _meta: { 'openai/resource': { representation: 'text' } },
+        })
+        if (ticket !== launch) return
+        const item = read.contents.find((x) => x.uri === uri)
+        if (!item || item.text?.length > 512 || item.blob?.length > 700) throw Error('Invalid document')
+        const text = item.text ?? atob(item.blob)
+        const doc = JSON.parse(text)
+        if (
+          doc?.cocut !== 1 ||
+          Object.keys(doc).length !== 2 ||
+          typeof doc.project !== 'string' ||
+          !uuid.test(doc.project)
+        )
+          throw Error('Invalid shortcut')
+        // A newly started standalone server has no projects in memory.
+        // Resume only the validated ID through this server's scoped tool.
+        if (result._meta['cocut/resume'] === true && hostCaps.serverTools) {
+          const resumed = await call('tools/call', {
+            name: 'swarm_resume',
+            arguments: { project: doc.project },
+          })
+          if (ticket !== launch) return
+          if (resumed?.isError) throw Error('Could not reopen this project')
+        }
+        // Read through the plugin bound to this project. A stale handle
+        // must never open a different library or silently create a demo.
+        const selected = 'cocut://projects/' + doc.project + '/selection'
+        const state = await call('resources/read', { uri: selected })
+        if (ticket !== launch) return
+        const live = JSON.parse(state.contents.find((x) => x.uri === selected).text)
+        if (live?.project !== doc.project) throw Error('Different project')
+        const target = new URL(result._meta['cocut/frame'])
+        const link = new URL(result._meta['cocut/studio'])
+        target.searchParams.set('project', doc.project)
+        link.searchParams.set('project', doc.project)
+        if (
+          !current.length &&
+          live.live &&
+          uuid.test(live.selectionId) &&
+          live.references?.length &&
+          live.references.every((r) => !r.unsaved && r.project === doc.project)
+        )
+          target.searchParams.set('pair', live.selectionId)
+        open({ _meta: { 'cocut/frame': target.href, 'cocut/studio': link.href } })
+      }
       function open(result) {
         const source = new URL(result._meta['cocut/frame'])
         const link = new URL(result._meta['cocut/studio'])
@@ -459,9 +552,13 @@
           throw Error('Invalid editor')
         if (requested) {
           source.searchParams.delete('selectionId')
+          source.searchParams.delete('pair')
           source.searchParams.set('project', requested.project)
           link.searchParams.set('project', requested.project)
         }
+        // A remounted conversation already owns its exact attachments.
+        // Do not race a different browser selection against that restore.
+        if (current.length) source.searchParams.delete('pair')
         const followOnly = result._meta['cocut/follow'] === true && !requested
         if (!followOnly && frame?.src === source.href) return
         if (watching) {
@@ -530,7 +627,17 @@
           return
         }
         if (!hostCaps) return
-        if (method === 'ui/notifications/tool-result') {
+        if (method === 'ui/notifications/tool-input') {
+          fileInput = params?.arguments?.file
+        } else if (method === 'ui/notifications/tool-result') {
+          const ticket = (launch = {})
+          if (params?._meta?.['cocut/file'] === true) {
+            openShortcut(params, fileInput, ticket).catch(() => {
+              if (ticket === launch)
+                fail('无法打开这个可剪工程。请确认已允许查看文件，且插件连接到了同一素材目录。')
+            })
+            return
+          }
           try {
             open(params)
           } catch {
@@ -540,6 +647,7 @@
           fitHost(params)
           if (Object.hasOwn(params, 'openai/modelContext')) changed(params['openai/modelContext'])
         } else if (method === 'ui/resource-teardown') {
+          fileInput = launch = undefined
           if (watching) endFollow()
           detachFrame()
           send({ id, result: {} })

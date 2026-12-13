@@ -2,7 +2,7 @@
 
 把下面这句话发给能运行本机命令的 Agent。请先把当前工作目录切到准备用来剪片的项目。
 
-> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.13.0/INSTALL.md 给当前 Agent 安装可剪 MCP，素材只用当前目录。支持时启用本项目的选区跟随。用自带样片验证，打开剪辑台给我看。
+> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.14.0/INSTALL.md 给这个 Agent 安装可剪，只接当前项目。支持时打开当前对话的可剪面板，用自带样片验证单选和多选引用。
 
 ## 安装流程
 
@@ -11,37 +11,42 @@
 3. 在当前项目中选择一行注册命令。只有在用户要求自动跟随时才加 `--follow-workspace .`。它写入项目级的提交钩子。由用户在客户端审核信任。不要替用户信任、发送对话或打开额外权限。
 
 ```sh
-dir="$HOME/.cocut/versions/v0.13.0"
-npm install --prefix "$dir" --no-save --no-package-lock --no-audit --no-fund github:KAiLun-PAN/Cocut#v0.13.0
+dir="$HOME/.cocut/versions/v0.14.0"
+npm install --prefix "$dir" --no-save --no-package-lock --no-audit --no-fund github:KAiLun-PAN/Cocut#v0.14.0
 cli="$dir/node_modules/@kailun-pan/cocut/bin/cocut.js"
 node "$cli" doctor
 ```
 
 | 当前宿主 | 选择一行 |
 | --- | --- |
-| Codex | `node "$cli" install codex --root . --follow-workspace .` |
-| Claude Code | `node "$cli" install claude --root . --follow-workspace .` |
+| Codex 桌面端 | `node "$cli" install codex --app --root .` |
+| 仅 Codex CLI | `node "$cli" install codex --root .` |
+| Claude Code | `node "$cli" install claude --root .` |
 | 支持 `mcp add` 的 OpenClaw | `node "$cli" install openclaw --root .` |
 | 其他本机 stdio 客户端 | `node "$cli" install stdio --root .`，把返回的 `cocut` 项合并到该宿主的 MCP 配置中，保留其他项 |
 
+桌面插件会登记到 `cocut-local`。在没有独立注册时，插件本身会启动共享剪辑服务。已有 `--connect` 连接时，要保留对应的本地服务。可剪插件每次只绑定一个媒体目录。发现已绑定另一个目录，先说明会切换到哪个目录并保留用户原有配置。
+
 加 `--dry-run` 查看注册计划。Codex 的 `mcp add` 和 OpenClaw 使用客户端的服务配置，Claude Code 使用当前项目的 local 范围。素材根目录由 `--root` 限定，提交钩子另外校验工作目录。OpenClaw 旧版若无 `mcp` 命令，先报告版本和限制。不要自动升级。远程客户端需要在能访问素材和剪辑台的同一台机器上运行服务。
 
-选区跟随会在项目里的 `.codex/hooks.json` 或 `.claude/settings.local.json` 写入本机命令。保留文件中的其他配置，请勿把本机路径、私人素材或 `.cocut` 目录提交到公开仓库。
+如需提交消息时自动带上选区，可在 Codex 或 Claude Code 的安装命令中加 `--follow-workspace .`。此选项与桌面端可见引用相互独立。它会在项目里的 `.codex/hooks.json` 或 `.claude/settings.local.json` 写入本机命令。保留文件中的其他配置，请勿把本机路径、私人素材或 `.cocut` 目录提交到公开仓库。
 
 ## 验收
 
+- Codex 桌面端更新本地插件后由用户重启客户端，回到要剪片的对话，选择右侧标签栏的 **＋ → 可剪 Cocut**。[OpenAI 本地插件说明](https://developers.openai.com/plugins/build/plugins#install-a-local-plugin-manually)介绍了安装、缓存和重启。不要关闭用户的客户端或代为确认权限。
 - 重新连接 MCP。应能列出 `swarm_studio`、`swarm_selection` 和 `swarm_preview`。当前对话不能热加载时，说明客户端需要的最少重连步骤。不要中断用户正在做的事。
 - 空会话调用 `swarm_studio({})`。若客户端没有应用视图，使用 `swarm_open` 的 `{"demo":true,"multitrack":true}`，在当前对话里提供返回的本机 `studio` 链接。已有项目时保留它，单独打开示例。等待 `swarm_status` 进入 `review` 或 `ready`。测试只用自带素材。
 - 宿主未重连时也可以用 `node "$cli" studio --root . --out .cocut` 启动本机剪辑台。命令会复用已有服务，保留当前项目。打开命令返回的本机网址。若提示按 Ctrl+C 停止，工作时请保留此进程。之后接入的 Agent 会共享这个窗口。
 - 在样片中选择片头和钟声。能操作页面的 Agent 可以完成这一步。用 `swarm_selection` 核对两个片段及起点。用户要求试剪时，用刚读到的 `project`、`selectionId`、`previewKey` 调用 `swarm_preview`。仅在用户要求时应用或导出。明确报告已经验证的步骤和客户端仍需用户确认的步骤。
+- 区分三件事。`swarm_selection` 读到片段说明数据可读。`node "$cli" doctor --app --root .` 中 `lastConnection.lastSelection` 表示嵌入面板收到宿主回执。要验证可见引用，还需在发送前检查输入框里的两项，移除一项，然后再点同一个片段。没有观察到界面时明确说明，不代发消息。
 - 接到选区的请求时，优先使用随消息携带的组编号。切换选区、版本变化或失去连接后重新核对。可剪不仿制宿主输入框。原生标签、全屏和跟随支持见[兼容说明](docs/mcp.md#selection-and-drafts)。
 
 ## 撤销
 
-用 `node "$cli" hook remove --workspace . --host codex` 或把末尾替换成 `claude`，只移除可剪在此项目的跟随项。按实际注册方式运行 `codex mcp remove cocut`、`claude mcp remove cocut -s local` 或 `openclaw mcp unset cocut`。对手工配置，只删除对应服务。请保留素材目录里的 `.cocut`，其中有工程和成片。
+桌面端可运行 `codex plugin remove cocut@cocut-local`，再用 `codex plugin marketplace remove cocut-local` 移除专用目录注册。若启用了提交钩子，使用 `node "$cli" hook remove --workspace . --host codex` 或把末尾替换成 `claude`，只移除可剪在此项目的跟随项。按实际注册方式运行 `codex mcp remove cocut`、`claude mcp remove cocut -s local` 或 `openclaw mcp unset cocut`。对手工配置，只删除对应服务。请保留素材目录里的 `.cocut`，其中有工程和成片。
 
 ## English
 
-> Install Cocut MCP for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.13.0/INSTALL.md. Restrict media to this project, enable selection follow here where supported, verify with the bundled demo and open the editor.
+> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.14.0/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify single and multiple selections with the bundled sample.
 
 Use the stable installation above, then choose the row for the active client. Omit `--follow-workspace .` unless the user wants a project submit hook. Preserve existing registrations and leave host trust decisions to the user. Reconnect, list the tools and open `swarm_studio`, or use `swarm_open` with `demo` and `multitrack` both true. Confirm two selected sample clips through `swarm_selection` before claiming live integration. See the [MCP guide](docs/mcp.md) for scope and client differences.

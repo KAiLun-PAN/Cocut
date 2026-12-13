@@ -322,3 +322,129 @@ test(
     }
   }
 )
+
+test(
+  'a thread viewer mirrors just its paired web editor and only removes from a matching live selection',
+  { timeout: 20000 },
+  async (t) => {
+    const base = await temporary(t)
+    const app = await studio({ root: join(base, '.cocut'), mediaRoot: base, producer: true })
+    t.after(() => app.close())
+    const job = app.start(app.register({ ...(await sample()), extras: true }), false)
+    await job.done
+    const state = app.snapshot(job)
+    const refs = references({ state, draft: state.draft })
+      .filter((x) => x.ref.track === 'v1')
+      .slice(0, 2)
+    const frame = new URL(app.frame).pathname.split('/').at(-1)
+    const post = async (route, fields, privileged = false) => {
+      const res = await fetch(new URL(route + '?id=' + state.id, app.url), {
+        method: 'POST',
+        headers: { 'X-Cocut': '1', ...(privileged ? { 'X-Cocut-Frame': frame } : {}) },
+        body: JSON.stringify(fields),
+      })
+      const data = await res.json()
+      if (!res.ok) throw Error(data.error)
+      return data
+    }
+    const stream = async () => {
+      const client = randomUUID()
+      const input = Readable.fromWeb((await fetch(new URL('events?client=' + client, app.url))).body)
+      const iter = createInterface({ input })[Symbol.asyncIterator]()
+      return {
+        client,
+        input,
+        async receive(type) {
+          for (;;) {
+            const { value, done } = await iter.next()
+            assert(!done)
+            if (!value.startsWith('data: ')) continue
+            const message = JSON.parse(value.slice(6))
+            if (['mirror', 'mirror-ack', 'restrict'].includes(message.type)) {
+              assert.equal(message.id, state.id)
+              assert.equal(message.type, type)
+              return message.event
+            }
+          }
+        },
+      }
+    }
+    const browser = await stream(),
+      panel = await stream(),
+      other = await stream()
+    const select = async (source, take) => {
+      const id = randomUUID()
+      await post(
+        'references',
+        {
+          client: source.client,
+          selectionId: id,
+          version: state.version,
+          revision: state.revision,
+          refs: take.map((x) => x.ref),
+        },
+        source === panel
+      )
+      return id
+    }
+    const call = async (name, args = {}) =>
+      (
+        await studioRpc(base, {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        })
+      ).result
+    const original = await select(browser, refs)
+    assert(!new URL((await call('swarm_studio'))._meta['cocut/frame']).searchParams.has('pair'))
+    assert.equal(
+      new URL((await call('swarm_panel'))._meta['cocut/frame']).searchParams.get('pair'),
+      original
+    )
+    const first = { client: panel.client, selectionId: original }
+    const { connectionId } = await post(
+      'desktop-ready',
+      { context: true, fullscreen: true, draft: true, presentation: true },
+      true
+    )
+    await assert.rejects(post('desktop-pair', first))
+    await assert.rejects(post('desktop-pair', { ...first, selectionId: randomUUID() }, true))
+    await post('desktop-pair', first, true)
+    assert.deepEqual(await panel.receive('mirror'), {
+      selectionId: original,
+      refs: refs.map((x) => JSON.parse(JSON.stringify(x.ref))),
+    })
+    assert.equal(app.live.active(job).client, browser.client)
+    const accept = (id) =>
+      post(
+        'desktop-accepted',
+        { connectionId, kind: 'selection', count: 2, peer: { ...first, selectionId: id } },
+        true
+      )
+    await accept(randomUUID())
+    await accept(original)
+    assert.deepEqual(await browser.receive('mirror-ack'), { selectionId: original, presentation: true })
+    const reduce = { ...first, keys: [refs[1].key] }
+    await assert.rejects(post('desktop-restrict', { ...reduce, client: other.client }, true))
+    await assert.rejects(post('desktop-restrict', { ...first, keys: ['asset/main'] }, true))
+    await post('desktop-restrict', reduce, true)
+    assert.deepEqual(await browser.receive('restrict'), { selectionId: original, keys: reduce.keys })
+    const newer = await select(browser, refs.slice(1))
+    assert.equal((await panel.receive('mirror')).selectionId, newer)
+    await assert.rejects(post('desktop-restrict', { ...first, keys: [] }, true))
+    assert.equal(app.live.active(job).selectionId, newer)
+    await select(browser, [])
+    assert.deepEqual(await panel.receive('mirror'), {})
+    const fresh = await select(browser, refs)
+    assert.equal((await panel.receive('mirror')).selectionId, fresh)
+    await select(other, refs.slice(0, 1))
+    assert.deepEqual(await panel.receive('mirror'), { ended: true })
+    assert.deepEqual(await browser.receive('mirror-ack'), {})
+    await assert.rejects(post('desktop-restrict', { ...first, keys: [] }, true))
+    const native = await select(panel, refs)
+    assert(!new URL((await call('swarm_panel'))._meta['cocut/frame']).searchParams.has('pair'))
+    await assert.rejects(post('desktop-pair', { client: other.client, selectionId: native }, true))
+    for (const { input } of [browser, panel, other]) input.destroy()
+  }
+)

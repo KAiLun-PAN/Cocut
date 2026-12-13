@@ -15,7 +15,7 @@ import {
   searchRefs,
   maxRefs,
 } from '../public/references.js'
-import { desktopManifest, studioStatus, pluginId } from '../lib/desktop.js'
+import { desktopManifest, studioStatus, writeShortcut, pluginId } from '../lib/desktop.js'
 import { captureReferences, currentReferences } from '../lib/draft.js'
 import { studio } from '../lib/studio.js'
 import { sample } from '../lib/options.js'
@@ -126,7 +126,14 @@ test(
     await client.connect(transport)
     const tools = (await client.listTools()).tools
     const tool = tools.find((o) => o.name === 'swarm_studio')
-    assert.deepEqual(tool._meta['openai/ui'].entrypoints, [{ type: 'thread' }, { type: 'global' }])
+    assert.deepEqual(tool._meta['openai/ui'].entrypoints, [{ type: 'global' }])
+    const tab = tools.find((t) => t.name === 'swarm_panel')
+    const viewer = tools.find((t) => t.name === 'swarm_project')
+    assert.deepEqual(tab._meta['openai/ui'].entrypoints, [{ type: 'thread' }])
+    assert.deepEqual(viewer._meta['openai/ui'].entrypoints, [{ type: 'file', extensions: ['.cocut'] }])
+    assert.deepEqual(viewer.inputSchema.required, ['file'])
+    assert.deepEqual(viewer._meta.ui.visibility, ['app'])
+    assert.deepEqual(tab._meta.ui.visibility, ['app'])
     const search = client.getServerCapabilities().extensions['openai/mentions'].searchTool
     assert.equal(search, 'swarm_mentions')
     const call = (name, args = {}) => client.callTool({ name, arguments: args })
@@ -185,6 +192,8 @@ test(
     const { key } = JSON.parse(await readFile(join(dir, 'studio.json')))
     assert.ok(!JSON.stringify(page).includes(key))
     const frameHeader = { 'X-Cocut-Frame': new URL(frame).pathname.split('/').at(-1) }
+    assert.ok((await (await get('state', { headers: frameHeader })).json()).desktop)
+    assert.ok(!(await (await get('state', { headers: { 'X-Cocut-Frame': 'invalid' } })).json()).desktop)
     assert.deepEqual(await studioStatus(root), {
       studio: true,
       studioVersion: pkg.version,
@@ -231,6 +240,13 @@ test(
     await job.done
     assert.equal(job.status, 'ready', job.error)
     const panel = new Client({ name: 'cocut-app', version: '1.0.0' })
+    const path = await writeShortcut(root, root)
+    assert.equal(await writeShortcut(root, root, job.id), path)
+    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { cocut: 1, project: job.id })
+    await assert.rejects(writeShortcut(root, root, randomUUID()), /Open this project/)
+    await writeFile(path, 'original')
+    await assert.rejects(writeShortcut(root, root))
+    assert.equal(await readFile(path, 'utf8'), 'original')
     t.after(() => panel.close())
     const server = desktopManifest(root, true)['plugins/cocut/mcp.json'].mcpServers['cocut-studio']
     const [bridge, ...args] = server.args
@@ -242,6 +258,8 @@ test(
     )
     assert.deepEqual((await panel.listTools()).tools.map((x) => x.name).sort(), [
       'swarm_mentions',
+      'swarm_panel',
+      'swarm_project',
       'swarm_studio',
     ])
     assert.equal(
@@ -249,6 +267,28 @@ test(
       job.id
     )
     assert.equal((await panel.readResource({ uri: tool._meta.ui.resourceUri })).contents[0].text, ui.text)
+    {
+      const file = { name: '项目.cocut', resourceUri: 'host-resource://opaque' }
+      assert.equal(
+        (await panel.callTool({ name: 'swarm_panel', arguments: {} })).structuredContent.project,
+        job.id
+      )
+      assert.equal((await studioStatus(root)).lastViewer.type, 'thread')
+      const shortcut = await panel.callTool({ name: 'swarm_project', arguments: { file } })
+      assert.equal(shortcut._meta['cocut/file'], true)
+      assert.equal(shortcut._meta['cocut/frame'], app.frame)
+      assert(!JSON.stringify(shortcut).includes(file.resourceUri))
+      assert(!JSON.stringify(shortcut).includes(job.id))
+      assert.ok(Date.parse((await studioStatus(root)).lastViewer.requestedAt))
+      for (const args of [
+        { file, project: job.id },
+        { file, follow: true },
+        { file: { ...file, name: '../x.cocut' } },
+        { file: { ...file, name: 'test.mp4' } },
+        { file: { ...file, resourceUri: '   ' } },
+      ])
+        assert.ok((await call('swarm_project', args)).isError)
+    }
     assert.equal((await get('wordmark.svg')).status, 200)
     const state = await (await get('state')).json()
     assert.equal(state.desktop, undefined)

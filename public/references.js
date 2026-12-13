@@ -136,7 +136,7 @@ export function searchRefs(index, query, selected, limit = 30) {
   return results.slice(0, limit)
 }
 
-export function attachment({ ref, title, detail }, selectionId) {
+export function attachment({ ref, title, detail, chip }, selectionId, position) {
   // Avoid exposing unselected transcript or filenames as developer instructions.
   return {
     type: 'text',
@@ -144,7 +144,9 @@ export function attachment({ ref, title, detail }, selectionId) {
     _meta: {
       'openai/title': title,
       'openai/description': detail || '可剪',
-      'openai/group': { title: '可剪 Cocut' },
+      // A group is one composer popover. Even equal media names should be
+      // independently visible and removable when picked more than once.
+      'openai/group': { title: (position ? position + ' · ' : '') + (chip || title) },
     },
   }
 }

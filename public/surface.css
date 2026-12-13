@@ -967,6 +967,16 @@ body.showtime.placing .labels [class^='m'] {
   gap: 4px;
   grid-template-columns: minmax(0, 1fr);
 }
+#refSource {
+  margin: 7px 6px 3px;
+  color: #b6b7be;
+  font: 12px/1.55 system-ui;
+}
+#linkSelection {
+  font: 12px/1.4 system-ui;
+  white-space: nowrap;
+  padding: 5px 9px;
+}
 .refChip {
   display: flex;
   flex: none;
