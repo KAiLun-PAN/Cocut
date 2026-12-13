@@ -265,6 +265,20 @@
           <button
             type="button"
             class="plain"
+            id="boxPick"
+            aria-pressed="false"
+            aria-label="框选引用"
+            aria-keyshortcuts="R"
+            title="框选素材、片段或截图（R） · 按住 ⌥ / Alt 拖动 · Shift 加选 · Esc 取消"
+          >
+            <svg viewBox="0 0 24 24">
+              <path d="M7 4H4v3m6-3h4m3 0h3v3m0 3v2M4 10v4m0 3v3h3m3 0h2" />
+              <path d="m13 13 8.5 3.5-3.6 1.4-1.4 3.6z" fill="currentColor" /></svg
+            ><span>框选</span>
+          </button>
+          <button
+            type="button"
+            class="plain"
             id="multiPick"
             aria-pressed="false"
             aria-label="多选"
@@ -278,6 +292,7 @@
         </div>
         <button class="plain" id="linkSelection" type="button" hidden>接入网页选区</button>
         <div id="refStatus" hidden oai-annotation-container>
+          <button type="button" class="plain" id="cropBadge" title="查看截图" hidden></button>
           <button
             type="button"
             class="plain"
@@ -371,6 +386,13 @@
       <p id="refSource" hidden></p>
     </div>
     <div id="pointers" aria-hidden="true"></div>
+    <dialog id="cropPreview" aria-label="截图预览">
+      <div class="bar">
+        <h2></h2>
+        <span class="spacer"></span><button data-close class="plain" aria-label="关闭截图">×</button>
+      </div>
+      <img alt="已引用的画面区域" />
+    </dialog>
     <dialog id="settings">
       <h2>剪辑设置</h2>
       <div class="prefs">

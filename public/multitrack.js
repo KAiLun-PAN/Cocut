@@ -31,7 +31,7 @@ export function primarySpans(rows, fps) {
     return value
   })
 }
-// Server proposals and in-page previews can change timing or level only.
+// Edits can change timing, level and presentation of a selected placement.
 // Keep clip identity, track, source revision and all unrelated fields intact.
 export function adjustLayers(layers = [], changes, role) {
   const result = layers.map((c) => ({ ...c })),
@@ -46,9 +46,18 @@ export function adjustLayers(layers = [], changes, role) {
       throw Error('Use picture for video lanes and music for audio')
     if (video ? 'gain' in delta : 'opacity' in delta)
       throw Error('Use gain for audio and opacity for video')
+    const fit = delta.fit ?? clip.fit
+    if ('fit' in delta && (!video || !['cover', 'contain', 'pip'].includes(delta.fit)))
+      throw Error('Only video accepts cover, contain or pip')
     if (!Object.keys(delta).length) throw Error('Specify a change for ' + id)
     for (const [k, v] of Object.entries(delta)) {
-      if (k === 'gain' || k === 'opacity') {
+      if (k === 'fit') {
+        clip.fit = v
+        continue
+      } else if (['x', 'y', 'scale'].includes(k)) {
+        if (!video || fit !== 'pip' || !Number.isFinite(v) || v < (k === 'scale' ? 0.1 : 0) || v > 1)
+          throw Error('Use normalized position and scale only on picture-in-picture clips')
+      } else if (k === 'gain' || k === 'opacity') {
         if (!Number.isFinite(v) || v < 0 || v > (video ? 1 : 2)) throw Error('Invalid clip level')
       } else if (
         !['at', 'from', 'frames'].includes(k) ||
@@ -61,6 +70,25 @@ export function adjustLayers(layers = [], changes, role) {
     }
   }
   return result
+}
+// Automatic cuts can renumber every V1 span. Re-anchor by source frame,
+// never by the old ordinal, and reject a cut that removes an attachment.
+export function alignDecisions(before, after) {
+  const layers = (before.layers || []).map((c) => {
+    let at = c.at,
+      frames = c.frames
+    if (c.follow) {
+      const span = before.spans.find((s) => c.at >= s.at && c.at < s.at + s.to - s.from)
+      const source = span && span.from + c.at - span.at
+      const next = span && after.spans.find((s) => s.from <= source && source < s.to)
+      if (!next) throw Error('该剪点会移除附加素材的连接帧，请先挪开素材')
+      at = next.at + source - next.from
+    } else if (c.track === 'a2' && at === 0 && frames === before.frames)
+      frames = Math.min(frames, after.frames)
+    return { ...c, at, frames }
+  })
+  checkLayers(layers, after.frames)
+  return layers
 }
 export function checkLayers(layers, frames) {
   const ids = new Set()

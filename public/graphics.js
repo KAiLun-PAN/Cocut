@@ -31,10 +31,14 @@ export function titleState(edit, t) {
   const cue = board.style !== 'plain' && row && t < row.end + 0.09 ? row : null
   return { scene, cue }
 }
-export function drawTitles(c, t, width, height, edit, state = titleState(edit, t)) {
+export function drawTitles(c, t, width, height, edit, state = titleState(edit, t), onText) {
   const { cue, scene: m } = state
   if (!cue && !m) return
-  const { box, circle, rule, label, transform, reveal, hole, caption } = tools(c)
+  let source = m?.cue
+  const { box, circle, rule, label, transform, reveal, hole, caption } = tools(
+    c,
+    onText && ((...bounds) => onText(source, ...bounds))
+  )
   const k = Math.min(width, height) / 1080,
     W = width / k,
     H = height / k,
@@ -535,6 +539,7 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
     c.restore()
   }
   if (cue && !redundant) {
+    source = cue.id
     const text = cue.text
     const key =
       m?.cue === cue.id && m.highlight && text.includes(m.highlight) ? m.highlight : keyPhrase(text)

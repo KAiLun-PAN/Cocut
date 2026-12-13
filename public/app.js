@@ -2,6 +2,7 @@ import { markPath } from './mark.js'
 import { storyboard } from './storyboard.js'
 import { captionsFor, combineDraft, editCaption } from './changes.js'
 import { composer } from './composer.js'
+import { installMarquee } from './marquee.js'
 import { installContext } from './context.js'
 import { clock, referenceKey, cueReference } from './references.js'
 import { assetBin } from './library.js'
@@ -130,6 +131,9 @@ function note(e, live = false) {
   member.classList.toggle('busy', live && e.action !== 'finish' && e.action !== 'verified')
   member.querySelector('span').textContent = e.label
   const el = add($('log'), 'div', 'event')
+  if (e.layer?.id) el.dataset.ref = 'clip/' + e.layer.id
+  if (e.layer?.id) member.dataset.ref = el.dataset.ref
+  else delete member.dataset.ref
   el.style.setProperty('--tone', roles[e.role][1])
   el.title = e.label
   add(el, 'span', '', e.label)
@@ -164,6 +168,7 @@ function summary() {
   }
   for (const m of $('crew').children) {
     m.classList.remove('busy')
+    delete m.dataset.ref
     m.querySelector('span').textContent = messages[m.dataset.role]
   }
   $('summary').textContent = e
@@ -199,15 +204,33 @@ const client = crypto.randomUUID()
 const chat = composer({
   client,
   read: readContext,
+  focusRegion: (refs) => editor.focusRegion(refs),
   clearFocus: () => editor.select(null, false, { keepReferences: true }),
   onReferences(keys) {
+    const selectedCues = new Set(
+      keys
+        .filter((k) => k.startsWith('caption/') || k.startsWith('source-caption/'))
+        .map((k) => k.split('/')[1].split('-')[0])
+    )
     editor.references(keys)
     bin.references(keys)
+    for (const row of document.querySelectorAll('#changes [data-ref]'))
+      row.classList.toggle('referenced', keys.includes(row.dataset.ref))
+    for (const row of document.querySelectorAll('#textList [data-cue]'))
+      row.classList.toggle('referenced', selectedCues.has(row.dataset.cue))
   },
   bin,
   api,
   toast,
   reveal(ref) {
+    if (ref.original) {
+      tab('script')
+      return seek('source', ref.at / state.analysis.meta.fps)
+    }
+    if (ref.decision) {
+      tab('decisions')
+      return seek('source', ref.from / state.analysis.meta.fps)
+    }
     if (ref.track) {
       const fps = state.analysis.meta.fps
       const cue =
@@ -257,6 +280,33 @@ const editor = timeline({
   block,
   clock,
   seek,
+})
+installMarquee({
+  read: () => ({
+    ...readContext(),
+    view,
+    asset: bin.active(),
+    time: viewer.time(),
+    output: output(),
+    blocked:
+      incoming ||
+      saving ||
+      showPublished ||
+      replaying ||
+      hideSwarm ||
+      !['ready', 'review'].includes(state.status) ||
+      !!document.querySelector('dialog[open]'),
+  }),
+  chat,
+  toast,
+  tapTrack(x) {
+    if (!current()) return
+    stop()
+    bin.hide()
+    const box = $('tracks').getBoundingClientRect()
+    viewer.seek(Math.max(0, Math.min(1, (x - box.left) / box.width)) * current())
+    sync()
+  },
 })
 function populate() {
   chat.refresh()
@@ -309,14 +359,19 @@ function draw() {
   const source = view === 'source',
     spans = source ? [{ start: 0, output: 0, duration: d }] : e.spans
   if (source) {
-    for (const r of e?.proposals || [])
-      if (!r.blocked) block('marks', 'mark remove', r.start, r.end - r.start, d, '删').title = r.reason
+    for (const r of e?.proposals || []) {
+      if (r.blocked) continue
+      const mark = block('marks', 'mark remove', r.start, r.end - r.start, d, '删')
+      mark.title = r.reason
+      mark.dataset.ref = r.type === 'trim' ? 'asset/main' : 'decision/' + r.id
+    }
   } else
     spans.forEach((s, i) => {
       const shot = a.reel?.shots.find((t) => s.from >= t.pos && s.to <= t.pos + t.count)
       const start = shot ? (s.from - shot.pos + shot.first) / a.meta.fps : s.start
-      block('marks', 'mark', s.output, s.duration, d, shot ? shot.name : '↳ ' + clock(s.start)).title =
-        (shot?.name || '原片') + '  ' + clock(start) + ' – ' + clock(start + s.duration)
+      const mark = block('marks', 'mark', s.output, s.duration, d, shot ? shot.name : '↳ ' + clock(s.start))
+      mark.dataset.ref = 'clip/' + (s.id || 's' + i)
+      mark.title = (shot?.name || '原片') + '  ' + clock(start) + ' – ' + clock(start + s.duration)
     })
   for (const c of variant() || []) block('subs', 'sub', c.start, c.end - c.start, d, c.text).title = c.text
   if (!variant()?.length) add($('subs'), 'span', 'silent', '无字幕')
@@ -520,8 +575,11 @@ function decisions() {
   }
   $('custom').hidden = false
   if (!draft?.proposals.length) add(changes, 'p', '', '没有建议删除的区间。')
+  const selectedCuts = new Set(chat.references().map((r) => r.decision))
   for (const item of draft?.proposals || []) {
     const row = add(changes, 'div', 'proposal')
+    row.dataset.ref = 'decision/' + item.id
+    row.classList.toggle('referenced', selectedCuts.has(item.id))
     add(row, 'button', '', clock(item.start) + ' → ' + clock(item.end)).onclick = () =>
       seek('source', Math.max(0, item.start - 0.5))
     const label = add(row, 'label', ''),
@@ -634,9 +692,11 @@ function captions() {
   $('textList').replaceChildren()
   if (!state.analysis?.cues.length) add($('textList'), 'p', '', '可在导入视频时附上 SRT 字幕。')
   const visible = new Set(draft?.captions.map((c) => c.id))
+  const selectedCues = new Set(chat.references().map((r) => r.cue))
   for (const cue of state.analysis?.cues || []) {
     const row = add($('textList'), 'div', 'cue' + (visible.has(cue.id) ? '' : ' deleted'))
     row.dataset.cue = cue.id
+    row.classList.toggle('referenced', selectedCues.has(cue.id))
     add(row, 'button', '', clock(cue.start)).onclick = () => seek('source', cue.start)
     if (state.analysis.guidance?.uncertain?.includes(cue.id)) add(row, 'small', 'listenAgain', '建议复听')
     if (visible.has(cue.id) && draft?.storyboard?.style === 'studio') {
@@ -673,7 +733,9 @@ function captions() {
       viewer.reviseTitles(draft)
       row.classList.toggle('deleted', !draft.captions.some((c) => c.id === cue.id))
       markDirty()
-      chat.refresh()
+      // Invalidate a boxed frame in both the host and the live service.
+      // Only the reference IDs change, never send the text being typed.
+      chat.select(undefined)
       if (!viewer.active() || view !== 'cut') {
         const first = draft.captions.find((c) => c.id === cue.id)
         display('cut', first?.start ?? viewer.time())
@@ -1418,6 +1480,7 @@ const bridge = installContext(
   () => ({
     ...readContext(),
     references: chat.references(),
+    images: chat.images(),
     selectionId: chat.selectionId(),
     blocked: incoming || saving || showPublished || replaying || !!document.querySelector('dialog[open]'),
     options: opt,

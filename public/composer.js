@@ -1,4 +1,14 @@
-import { attachment, maxRefs, referenceKey, references } from './references.js'
+import {
+  attachment,
+  captureNames,
+  captureRow,
+  maxCaptures,
+  maxImageEdge,
+  maxImageLength,
+  maxRefs,
+  referenceKey,
+  references,
+} from './references.js'
 const $ = (id) => document.getElementById(id)
 function make(parent, tag, cls, text) {
   const node = document.createElement(tag)
@@ -35,13 +45,15 @@ export function composer({
   api,
   toast,
   reveal,
+  focusRegion,
   onReferences,
   clearFocus,
 }) {
   const toggle = $('attachGroup'),
     multiButton = $('multiPick'),
     list = $('selectionList'),
-    badge = $('readState')
+    badge = $('readState'),
+    pictures = new Map()
   let writes = Promise.resolve(),
     project,
     version,
@@ -152,8 +164,88 @@ export function composer({
     }
   })
   document.body.classList.toggle('embedded', !!host)
+  const lookup = (key) => pictures.get(key) || index.find((x) => x.key === key)
   function rows() {
-    return [...new Set([...pinned, ...live])].map((k) => index.find((x) => x.key === k)).filter(Boolean)
+    return [...new Set([...pinned, ...live])].map(lookup).filter(Boolean)
+  }
+  const images = () =>
+    rows()
+      .filter((x) => x.ref.capture)
+      .map(({ ref, data }) => ({ capture: ref.capture, data }))
+  function pixels() {
+    const files = images()
+    return files.length ? { images: files } : {}
+  }
+  function makePicture(ref, data) {
+    const { state, draft, dirty } = read()
+    if (
+      ref?.project !== state.id ||
+      ref.version !== state.version ||
+      ref.revision !== state.revision ||
+      !!ref.unsaved !== !!dirty ||
+      !Object.hasOwn(captureNames, ref.area) ||
+      Object.keys(ref).some(
+        (k) =>
+          ![
+            'project',
+            'version',
+            'revision',
+            'unsaved',
+            'area',
+            'capture',
+            'width',
+            'height',
+            'at',
+            'leftPct',
+            'topPct',
+            'rightPct',
+            'bottomPct',
+          ].includes(k)
+      ) ||
+      ![ref.width, ref.height].every((v) => Number.isInteger(v) && v > 0 && v <= maxImageEdge) ||
+      ![ref.leftPct, ref.topPct, ref.rightPct, ref.bottomPct].every(
+        (v) => Number.isFinite(v) && v >= 0 && v <= 100
+      ) ||
+      ref.leftPct >= ref.rightPct ||
+      ref.topPct >= ref.bottomPct ||
+      (ref.at !== undefined && (!Number.isSafeInteger(ref.at) || ref.at < 0 || ref.at > 1e9)) ||
+      (['cut', 'source'].includes(ref.area) && ref.at === undefined) ||
+      (ref.unsaved !== undefined && ref.unsaved !== true) ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(ref.capture) ||
+      typeof data !== 'string' ||
+      data.length > maxImageLength ||
+      !data.startsWith('/9j/')
+    )
+      return null
+    return { ...captureRow(ref, state.analysis.meta.fps), data, draft }
+  }
+  function restorePictures(refs, files = []) {
+    const captures = refs.filter((ref) => ref?.capture)
+    if (captures.length > maxCaptures || !Array.isArray(files) || files.length !== captures.length)
+      return []
+    return captures
+      .map((ref) => makePicture(ref, files.find((file) => file?.capture === ref.capture)?.data))
+      .filter(Boolean)
+  }
+  // A marquee produces one transaction. No progressive posting of a half
+  // selected set while the pointer is moving or a frame is being encoded.
+  function region(keys, shots = [], extend = false) {
+    const additional = shots.map(({ ref, data }) => makePicture(ref, data))
+    if (additional.includes(null) || keys.some((k) => !lookup(k)))
+      throw Error('画面或素材已变化，请重新框选')
+    const prior = extend || multiple ? rows().map((x) => x.key) : []
+    const groupKeys = [...new Set([...prior, ...keys, ...additional.map((x) => x.key)])]
+    if (!groupKeys.length) return
+    if (groupKeys.length > maxRefs) throw Error('选区超过 ' + maxRefs + ' 项，请缩小范围')
+    if (groupKeys.filter((key) => key.startsWith('capture/')).length > maxCaptures)
+      throw Error('一次最多附带 ' + maxCaptures + ' 张截图，请先移除一张或缩小范围')
+    for (const item of additional) pictures.set(item.key, item)
+    pinned = []
+    live = groupKeys
+    signature = undefined
+    const focus = focusRegion?.(selected())
+    paint()
+    sync(focus)
   }
   const selected = () => rows().map((x) => x.ref)
   function selectionId() {
@@ -238,7 +330,7 @@ export function composer({
     const content = blocks()
     pendingPin = JSON.stringify(content)
     paint()
-    host({ type: 'pin', content, selectionId: group })
+    host({ type: 'pin', content, selectionId: group, ...pixels() })
   }
   badge.onclick = () => {
     const rect = badge.getBoundingClientRect()
@@ -259,9 +351,13 @@ export function composer({
     const { id: project, version, revision } = read().state
     const refs = selected()
     const items = refs.map((r) =>
-      r.track
-        ? r.track.toUpperCase() + ' ' + (r.clip ?? r.cue) + ' @' + r.at + '+' + r.frames
-        : 'asset ' + r.asset
+      r.decision
+        ? 'source @' + r.from + '+' + r.frames
+        : r.track
+          ? r.track.toUpperCase() + ' ' + (r.clip ?? r.cue) + ' @' + r.at + '+' + r.frames
+          : r.capture
+            ? 'capture ' + r.capture
+            : 'asset ' + r.asset
     )
     const summary = items.join(' · ')
     return {
@@ -289,11 +385,12 @@ export function composer({
   // A local editor's selected clip isn't evidence of an attachment.
   function restore() {
     if (!restoredContext || !project || !index.length || read().state.status === 'working') return
-    const { refs, selectionId: restoredId } = restoredContext
+    const { refs, selectionId: restoredId, images: files } = restoredContext
     restoredContext = undefined
-    if (last || read().dirty || pendingPin) return
+    if (last || read().dirty || pendingPin || !Array.isArray(refs) || refs.length > maxRefs) return
+    for (const row of restorePictures(refs, files)) pictures.set(row.key, row)
     live = refs.flatMap((ref) => {
-      const row = index.find((x) => x.key === referenceKey(ref))
+      const row = lookup(referenceKey(ref))
       return row &&
         Object.keys(row.ref).length === Object.keys(ref).length &&
         Object.entries(row.ref).every(([k, v]) => ref[k] === v)
@@ -328,7 +425,15 @@ export function composer({
     const { state } = read()
     if (state.id && state.status !== 'working') {
       const { id, version, revision } = state
-      const input = { selection, refs: selected(), version, revision, client, selectionId: selectionId() }
+      const input = {
+        selection,
+        refs: selected(),
+        version,
+        revision,
+        client,
+        selectionId: selectionId(),
+        ...pixels(),
+      }
       if (Array.isArray(state.referencePins) && pinned.length) input.pinCount = pinned.length
       writes = writes
         .then(() => api('references', input, id))
@@ -344,7 +449,7 @@ export function composer({
     const key = JSON.stringify(content)
     if (last === key) return
     last = key
-    host({ type: 'context', content, selectionId: group })
+    host({ type: 'context', content, selectionId: group, ...pixels() })
   }
   function keepOnly(keys) {
     const keep = new Set(keys)
@@ -405,6 +510,7 @@ export function composer({
     if (type !== 'mirror' || !canAttach || (!id && !mirrorId)) return
     // Pairing is read-only until this editor receives an explicit edit.
     // Never post these rows back as a new selection or take its undo stack.
+    const shots = restorePictures(refs, event.images)
     const valid =
       id &&
       !read().dirty &&
@@ -413,11 +519,13 @@ export function composer({
       refs.every(
         (ref) =>
           !ref.unsaved &&
-          index.some(
+          [...index, ...shots].some(
             (x) => x.key === referenceKey(ref) && Object.entries(x.ref).every(([k, v]) => ref[k] === v)
           )
       )
     if (!valid && !mirrorId) return
+    pictures.clear()
+    if (valid) for (const row of shots) pictures.set(row.key, row)
     pinned = []
     live = valid ? refs.map(referenceKey) : []
     mirrorId = valid ? id : undefined
@@ -476,6 +584,16 @@ export function composer({
     const stamp = data.state.version + '/' + data.state.revision
     let transfer = false
     if (project !== data.state.id) {
+      if (project && pictures.size && !mirrorId && group) {
+        const id = project,
+          selectionId = group
+        writes = writes
+          .then(() => api('release-references', { client, selectionId }, id))
+          .catch(() => {
+            toast('未能清除上一工程的截图，请检查本机连接')
+          })
+      }
+      pictures.clear()
       if (project && host && last) host({ type: 'context', content: [] })
       project = data.state.id
       mirrorId = undefined
@@ -488,13 +606,13 @@ export function composer({
       transfer =
         !!requested &&
         requested === data.state.liveGroup &&
-        !data.state.references?.some((r) => r.unsaved) &&
+        !data.state.references?.some((r) => r.unsaved || r.capture) &&
         !restoredContext
       if (requested && !transfer && !restoredContext) toast('未带入旧选区，请在当前窗口重新选择')
       const restored =
         (host || data.state.liveGroup) && !transfer
           ? []
-          : (data.state.references || []).filter((ref) => !ref.unsaved).map(referenceKey)
+          : (data.state.references || []).filter((ref) => !ref.unsaved && !ref.capture).map(referenceKey)
       const explicit = new Set(data.state.referencePins || [])
       pinned = restored.filter((k) => explicit.has(k))
       live = restored.filter((k) => !explicit.has(k))
@@ -508,13 +626,37 @@ export function composer({
     }
     version = stamp
     const next = references(data)
+    // A generated bin asset can finish rendering while its preview is open.
+    // It can change revision without advancing the project or draft version.
+    if (
+      pictures.size &&
+      rows().some(
+        ({ key, ref }) =>
+          ref.mediaRevision != null &&
+          next.find((x) => x.key === key)?.ref.mediaRevision !== ref.mediaRevision
+      )
+    )
+      pictures.clear()
     // Ripple cuts can move a cue. Keep its occurrence only if the whole set
     // survives, so deleting one copy can never attach another by accident.
     function remap(key) {
+      if (key.startsWith('clip/')) {
+        const old = index.find((x) => x.key === key)?.ref
+        if (old?.track === 'v1' && old.project === project && data.draft?.spans?.some((s) => !s.id)) {
+          const current = next.find((x) => x.key === key)?.ref
+          if (
+            !current ||
+            old.asset !== current.asset ||
+            old.from !== current.from ||
+            old.frames !== current.frames
+          )
+            return null
+        }
+      }
       if (!key.startsWith('caption/')) return key
       const old = index.find((x) => x.key === key)
       if (!old || old.ref.project !== project) return key
-      const same = (x) => x.ref.cue === old.ref.cue
+      const same = (x) => x.ref.cue === old.ref.cue && !!x.ref.original === !!old.ref.original
       const before = index.filter(same),
         after = next.filter(same)
       return before.length === after.length ? after[before.indexOf(old)].key : null
@@ -530,7 +672,11 @@ export function composer({
       } else data.state.selection = null
     }
     index = next
-    const valid = (key) => index.some((x) => x.key === key)
+    // A crop represents a particular rendered draft. After editing, preserve
+    // its still-valid source clips but never relabel old pixels as a new frame.
+    for (const [key, shot] of pictures)
+      if (shot.draft !== data.draft && (data.dirty || shot.ref.unsaved)) pictures.delete(key)
+    const valid = (key) => !!lookup(key)
     pinned = pinned.filter(valid)
     live = live.filter(valid)
     restore()
@@ -575,6 +721,12 @@ export function composer({
     sync(ref)
   }
   function poster(parent, x) {
+    if (x.ref.capture) {
+      const img = make(parent, 'img', 'refCrop')
+      img.alt = ''
+      img.src = 'data:image/jpeg;base64,' + x.data
+      return
+    }
     if (x.ref.cue != null) {
       make(parent, 'span', 'refIcon', 'T')
       return
@@ -599,6 +751,31 @@ export function composer({
   }
   function paint() {
     const list = rows()
+    for (const key of pictures.keys()) if (!list.some((row) => row.key === key)) pictures.delete(key)
+    const preview = $('cropPreview')
+    if (preview?.open && !pictures.has(preview.dataset.key)) preview.close()
+    const showPicture = (x) => {
+      const image = preview.querySelector('img')
+      preview.dataset.key = x.key
+      image.src = 'data:image/jpeg;base64,' + x.data
+      preview.querySelector('h2').textContent = x.title + ' · ' + x.detail
+      preview.onclose = () => {
+        if (!preview.open) image.removeAttribute('src')
+      }
+      preview.showModal()
+    }
+    const thumbnail = $('cropBadge')
+    thumbnail.replaceChildren()
+    thumbnail.hidden = !pictures.size
+    thumbnail.onclick = null
+    if (pictures.size) {
+      const shot = list.findLast((x) => x.ref.capture)
+      poster(thumbnail, shot)
+      if (pictures.size > 1) make(thumbnail, 'span', '', pictures.size)
+      thumbnail.title = '放大最新截图 · 共 ' + pictures.size + ' 张'
+      thumbnail.setAttribute('aria-label', thumbnail.title)
+      thumbnail.onclick = () => showPicture(shot)
+    }
     status()
     onReferences?.(list.map((row) => row.key))
     toggle.hidden = host ? !canPin : !annotation
@@ -616,11 +793,12 @@ export function composer({
       chip.title = x.title + ' · ' + x.detail
       const link = make(chip, 'button', 'plain refLink')
       link.type = 'button'
-      link.setAttribute('aria-label', (x.ref.track ? '定位到 ' : '预览 ') + x.title)
+      link.setAttribute('aria-label', (x.ref.track || x.ref.decision ? '定位到 ' : '预览 ') + x.title)
       poster(link, x)
       make(link, 'span', 'refName', x.chip || x.title)
       link.onclick = () => {
         $('selectionList').hidePopover()
+        if (x.ref.capture) return showPicture(x)
         reveal(x.ref)
       }
       const remove = make(chip, 'button', 'plain', '×')
@@ -631,6 +809,9 @@ export function composer({
   }
   return {
     select,
+    region,
+    images,
+    isMultiple: () => multiple,
     refresh,
     references: selected,
     selectionId,
@@ -660,6 +841,13 @@ export function composer({
         delivered = undefined
       }
       if (mirrorId) peerMessage('mirror', {})
+      if (pictures.size) {
+        pictures.clear()
+        live = live.filter((k) => !k.startsWith('capture/'))
+        pinned = pinned.filter((k) => !k.startsWith('capture/'))
+        paint()
+        publish()
+      }
       offline = true
       status()
     },

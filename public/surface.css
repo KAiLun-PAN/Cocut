@@ -1031,11 +1031,13 @@ body.showtime.placing .labels [class^='m'] {
   background: none;
 }
 /* One selection count serves both the webpage and a full-screen host. */
+#boxPick,
 #multiPick {
   gap: 5px;
   font-size: 12px;
   white-space: nowrap;
 }
+#boxPick[aria-pressed='true'],
 #multiPick[aria-pressed='true'] {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
@@ -1048,6 +1050,32 @@ body.showtime.placing .labels [class^='m'] {
   color: #b4b4bd;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+#cropBadge {
+  padding: 0;
+  margin-inline: 2px;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid #ffffff38;
+  border-radius: 4px;
+  background: #111115;
+  cursor: zoom-in;
+}
+#cropBadge img {
+  width: 31px;
+  height: 20px;
+  display: block;
+  object-fit: contain;
+}
+#cropBadge span {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 1px 3px;
+  background: #101015dd;
+  border-top-left-radius: 4px;
+  font: 10px/1 system-ui;
+  color: white;
 }
 #readState[data-confirmed='true'] {
   color: var(--ink);
@@ -1079,10 +1107,110 @@ body.showtime #refStatus {
   display: none;
 }
 @media (max-width: 720px) {
+  #boxPick span,
   #multiPick span {
     display: none;
   }
   .timeline .bar:has(#refStatus:not([hidden])) .zoom {
+    display: none;
+  }
+}
+
+body:is(.boxArmed, .boxDragging) *:not(dialog *) {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  cursor: crosshair !important;
+  touch-action: none !important;
+}
+body.boxArmed #boxPick {
+  cursor: pointer !important;
+}
+[data-marquee],
+[data-marquee] * {
+  pointer-events: none !important;
+}
+[data-marquee] {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  overflow: hidden;
+}
+.marqueeBox,
+.marqueeHits i,
+.marqueeCount {
+  position: absolute;
+  box-sizing: border-box;
+}
+.marqueeHits i {
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1.5px #a3c9ff;
+}
+.marqueeBox {
+  border: 1px solid #bad6ff;
+  background: rgba(117, 172, 255, 0.15);
+  box-shadow: 0 0 0 1px #10172255;
+}
+.marqueeCount {
+  background: #e3eeff;
+  color: #102240;
+  padding: 5px 9px;
+  text-align: center;
+  font-weight: 550;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 15px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 6px #090a0b44;
+}
+.marqueeCount.over {
+  background: #ffcebb;
+  color: #522800;
+}
+#textList .cue.referenced,
+#changes .proposal.referenced {
+  box-shadow: inset 2px 0 var(--accent);
+  background: #a7c8ff0f;
+}
+#cropPreview {
+  width: fit-content;
+  max-width: 92vw;
+  max-height: 91dvh;
+  padding: 0;
+  overflow: hidden;
+}
+#cropPreview .bar {
+  gap: 10px;
+  padding: 10px 14px;
+}
+#cropPreview h2 {
+  font-size: 13px;
+  font-weight: 500;
+  margin: 0;
+}
+#cropPreview button {
+  font-size: 18px;
+}
+#cropPreview img {
+  display: block;
+  max-width: 88vw;
+  max-height: calc(91dvh - 64px);
+  object-fit: contain;
+  margin: 0 auto;
+}
+.refChip img.refCrop {
+  object-fit: contain;
+  background: #0c0d10;
+}
+@media (max-width: 1030px) {
+  #boxPick span,
+  #multiPick span {
+    display: none;
+  }
+}
+@media (max-width: 570px) {
+  .timeline .bar:has(#refStatus:not([hidden])) #duplicate,
+  .timeline .bar:has(#refStatus:not([hidden])) #lanes {
     display: none;
   }
 }

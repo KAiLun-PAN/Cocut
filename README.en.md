@@ -10,7 +10,7 @@ The sample replay reconstructs 45 recorded editing operations in 15.75 seconds. 
 
 Open a dedicated media project in your agent and paste this request.
 
-> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.14.0/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify single and multiple selections with the bundled sample.
+> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.15.0/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify a group of clips and a cropped frame with the bundled sample.
 
 [Install and remove](INSTALL.md) · [Watch a 15-second edit across four selections](https://github.com/KAiLun-PAN/Cocut/releases/download/v0.13.0/Cocut-0.13.0-selection.mp4)
 
@@ -46,6 +46,10 @@ Open **导出 → 协作回放 / MP4** or run `cocut replay <project-uuid> --fro
 
 ## Shared editing
 
+**Drag over the player to discuss a crop.** Press `R` once or hold Alt / Option to start a box on a clip, a bin card or the inspector. Hold Shift to add another region. Inspect the count or enlarge the thumbnail before sending. The editor resolves clips, assets, captions and cuts first. It includes the cropped frame along with its source references, and renders unlinked panel information as a separate image. Connected hosts can receive the selected images. See [selection transport and privacy](docs/mcp.md#marquee-selection).
+
+For a quick test, box the first three V1 clips and their audio in the sample. Ask the agent to trim one frame from the first clip’s end, two from the second and three from the third. At 24 fps the preview should go from 15.75 s to 15.50 s. Undo once to restore all three.
+
 **Try a single edit across picture, sound and text.** In the bundled sample, select the V2 intro, then Shift-click the A3 chime and the subtitle that begins with “光穿过薄雾”. When the Codex in-app browser exposes WebMCP, ask in the current conversation.
 
 > Shorten the intro to 2.5 seconds. Change the selected subtitle to “薄雾中，山脊泛蓝。” and play the chime one second into that line at 46% volume. Show me the draft.
@@ -71,7 +75,7 @@ cocut install openclaw --root .
 cocut install stdio --root .
 ~~~
 
-In Codex desktop, restart after a local plugin update and choose **可剪 Cocut** in the thread’s new-tab menu. A supported composer can show separate references. The composer’s own **+** menu is for manual mentions. In other MCP Apps hosts, open `swarm_studio`. Use Shift, Cmd, Ctrl or **多选** to select up to eight items. Click the count to review or remove them. Keep the conversation in the host. In clients with MCP Apps context support, a click updates the conversation. To keep an existing browser timeline, request `swarm_studio` with `follow=true` and choose **跟随本机选区** in the companion panel. In a plain MCP client, ask the agent to read `swarm_selection`. The optional `--follow-workspace .` installs a project submit hook. Review it in the host. Context added on submission may have no visible chip.
+In Codex desktop, restart after a local plugin update and choose **可剪 Cocut** in the thread’s new-tab menu. A supported composer can show separate references. The composer’s own **+** menu is for manual mentions. In other MCP Apps hosts, open `swarm_studio`. Use Shift, Cmd, Ctrl or **多选** to select up to 128 items. Click the count to review or remove them. Keep the conversation in the host. In clients with MCP Apps context support, a click updates the conversation. To keep an existing browser timeline, request `swarm_studio` with `follow=true` and choose **跟随本机选区** in the companion panel. In a plain MCP client, ask the agent to read `swarm_selection`. The optional `--follow-workspace .` installs a project submit hook. Review it in the host. Context added on submission may have no visible chip.
 
 The same MCP session can receive independent role patches concurrently. One coordinator validates locks, revision numbers, caption edges, and a source-to-output frame map. A verified export adds a new version. Use the [MCP guide](docs/mcp.md) or run `npm test` for an executable example. The optional local model mode makes one request for `--agents solo` or three concurrent requests for `--agents team`. A fourth request can select emphasis from eligible caption IDs in `studio` style. Multiple pointers visualize operations at a readable cadence. They do not count model calls or expose private reasoning.
 

@@ -408,3 +408,30 @@ test('main cuts protect unselected clips and attached layers, and older identifi
   assert.equal(history.length, 0)
   assert.equal(data.dirty, false)
 })
+
+test('preview resizes only selected pictures, validates layout and keeps audio lanes intact', async (t) => {
+  const { select, submit, pick, history, data, call } = session(t)
+  const supported = await select()
+  await submit(supported.previewKey, [{ id: 'intro', fit: 'pip', x: 0.17, y: 0.22, scale: 0.44 }])
+  const active = await select()
+  const pip = active.editable.find((c) => c.id === 'intro')
+  assert.deepEqual([pip.fit, pip.x, pip.y, pip.scale], ['pip', 0.17, 0.22, 0.44])
+  for (const edit of [
+    { id: 'intro', x: 2 },
+    { id: 'intro', scale: 0.08 },
+    { id: 'intro', fit: 'invalid' },
+    { id: 'bell', fit: 'pip' },
+    { id: 'intro', fit: 'cover', y: 0.8 },
+  ])
+    await assert.rejects(submit((await select()).previewKey, [edit]))
+  assert.equal(history.length, 1)
+  const asset = data.state.assets[0].id
+  pick(['asset/' + asset])
+  const placed = await call('preview', {
+    previewKey: (await select()).previewKey,
+    place: [{ asset, track: 'v3', at: 4, frames: 50, fit: 'pip', x: 0.9, y: 0.1, scale: 0.25 }],
+  })
+  assert.equal(placed.changed.at(-1).scale, 0.25)
+  assert.equal(placed.changed.at(-1).track, 'v3')
+  assert.equal(data.draft.layers[1].gain, 0.58)
+})

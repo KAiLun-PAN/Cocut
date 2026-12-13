@@ -9,7 +9,17 @@ import { references, maxRefs, cueReference, attachment } from '../public/referen
 // Stub DOM primitives here so the actual selection logic runs in both modes.
 function fixture(
   t,
-  { embedded = true, early = false, restore, onReferences, client, annotation, requested, clearFocus } = {}
+  {
+    embedded = true,
+    early = false,
+    restore,
+    onReferences,
+    client,
+    annotation,
+    requested,
+    clearFocus,
+    count = 9,
+  } = {}
 ) {
   const state = {
     id: randomUUID(),
@@ -28,14 +38,15 @@ function fixture(
       { id: 'intro', asset: state.assets[0].id, track: 'v2', at: 0, from: 0, frames: 78, revision: 1 },
       { id: 'bell', asset: state.assets[1].id, track: 'a3', at: 291, from: 0, frames: 42, revision: 1 },
     ],
-    captions: Array.from({ length: 9 }, (_, i) => ({
+    captions: Array.from({ length: count }, (_, i) => ({
       id: i + 1,
       start: i,
       end: i + 1,
       text: 'Line' + (i + 1),
     })),
   }
-  const read = () => ({ state, draft })
+  const data = { state, draft }
+  const read = () => ({ ...data })
   const elements = new Map()
   const node = () => ({
     children: [],
@@ -135,6 +146,7 @@ function fixture(
     state,
     draft,
     read,
+    data,
     intro,
     bell,
     cues,
@@ -184,16 +196,26 @@ test('temporary selection replaces a cross-track group, even during an in-flight
   assert.deepEqual(keys(), [])
 })
 
-test('a ninth selection does not silently replace the eighth and modifiers can toggle one item', (t) => {
-  const { chat, cues, keys, contexts, toasts } = fixture(t)
-  for (const cue of cues) chat.select(cue, { metaKey: true })
+test('a full selection is atomic, overflow never evicts an item, and modifiers toggle single refs', (t) => {
+  const { chat, cues, keys, contexts, toasts } = fixture(t, { count: maxRefs + 1 })
+  const full = cues.slice(0, maxRefs).map((cue) => 'caption/' + cue.cue + '-' + cue.at)
+  chat.region(full)
+  assert.deepEqual(
+    keys(),
+    cues.slice(0, maxRefs).map((c) => c.cue)
+  )
+  assert.equal(contexts().length, 1)
+  chat.select(cues[maxRefs], { metaKey: true })
   assert.equal(keys().length, maxRefs)
-  assert.deepEqual(keys(), [1, 2, 3, 4, 5, 6, 7, 8])
-  assert.equal(contexts().length, 8)
-  assert.match(toasts.at(-1), /8/)
+  assert.equal(contexts().length, 1)
+  assert.ok(toasts.at(-1).includes(String(maxRefs)))
+  assert.throws(() => chat.region([...full, 'clip/bell']), /超过/)
   chat.select(cues[3], { ctrlKey: true })
-  chat.select(cues[8], { shiftKey: true })
-  assert.deepEqual(keys(), [1, 2, 3, 5, 6, 7, 8, 9])
+  chat.select(cues[maxRefs], { shiftKey: true })
+  assert.deepEqual(
+    keys(),
+    cues.filter((_, i) => i !== 3).map((c) => c.cue)
+  )
   chat.select(null)
   assert.deepEqual(contexts().at(-1).content, [])
 })
@@ -662,4 +684,163 @@ test('pairing after the browser starts uses its latest selection and only follow
   chat.peerMessage('mirror', { ended: true })
   chat.peerMessage('browser-selection', { available: true })
   assert(!get('linkSelection').hidden)
+})
+
+function shot(state, area = 'cut') {
+  return {
+    ref: {
+      capture: randomUUID(),
+      project: state.id,
+      version: state.version,
+      revision: state.revision,
+      area,
+      width: 320,
+      height: 160,
+      leftPct: 15,
+      rightPct: 40,
+      topPct: 4,
+      bottomPct: 87,
+      at: 12,
+    },
+    data: '/9j/AAAAAP/Z',
+  }
+}
+test('a new revision of a referenced asset retires its crop, unrelated bin updates keep it', async (t) => {
+  const { chat, state, contexts, writes } = fixture(t)
+  const asset = state.assets[0]
+  const photo = shot(state, 'asset')
+  chat.region(['asset/' + asset.id], [photo])
+  const original = chat.selectionId()
+  state.assets[1].revision++
+  chat.select(undefined)
+  assert.equal(chat.selectionId(), original)
+  assert.equal(chat.images().length, 1)
+  asset.revision++
+  chat.select(undefined)
+  await chat.flushed()
+  assert.notEqual(chat.selectionId(), original)
+  assert.equal(chat.images().length, 0)
+  assert.equal(chat.references()[0].mediaRevision, 2)
+  assert.equal(writes.at(-1).data.images, undefined)
+  assert.equal(contexts().at(-1).images, undefined)
+})
+test('a manual subtitle edit drops the crop even if the same cue is still selected', async (t) => {
+  const { chat, state, draft, data, contexts, writes } = fixture(t)
+  const target = references(data).find((r) => r.ref.cue === 1)
+  chat.region([target.key], [shot(state)])
+  data.dirty = true
+  data.draft = structuredClone(draft)
+  data.draft.captions[0].text = 'input must not be forwarded as metadata'
+  chat.select(undefined)
+  await chat.flushed()
+  assert.equal(chat.images().length, 0)
+  assert.equal(chat.references()[0].unsaved, true)
+  assert.equal(writes.at(-1).data.images, undefined)
+  assert.equal(contexts().at(-1).images, undefined)
+  assert(!JSON.stringify(contexts().at(-1)).includes('input must not'))
+  const count = writes.length
+  data.draft.captions[0].text += '!'
+  chat.select(undefined)
+  await chat.flushed()
+  assert.equal(writes.length, count)
+})
+test('one mixed box is one group, deduplicated by occurrence, with preview pixels off the text path', async (t) => {
+  const { chat, state, contexts, messages, writes, notify, get } = fixture(t)
+  const photo = shot(state)
+  chat.region(['clip/intro', 'clip/intro', 'clip/bell'], [photo])
+  await chat.flushed()
+  const selected = chat.selectionId(),
+    last = contexts().at(-1)
+  assert.equal(contexts().length, 1)
+  assert.equal(last.content.length, 3)
+  assert(!JSON.stringify(last.content).includes(photo.data))
+  assert.deepEqual(last.images, chat.images())
+  assert.deepEqual(writes.at(-1).data.images, chat.images())
+  assert.equal(writes.at(-1).data.refs[2].capture, photo.ref.capture)
+  assert.equal(get('cropBadge').hidden, false)
+  assert.equal(get('cropBadge').children[0].src, 'data:image/jpeg;base64,' + photo.data)
+  assert(!messages.some((x) => x.type === 'pin'))
+  get('attachGroup').onclick()
+  assert.deepEqual(messages.at(-1).images, chat.images())
+  notify('pinned', {})
+  chat.region(['clip/intro', 'clip/bell'], [photo])
+  assert.notEqual(chat.selectionId(), selected)
+  notify('removed', {
+    keys: ['clip/bell'],
+    previous: contexts()
+      .at(-1)
+      .content.map((x) => x.text),
+  })
+  await chat.flushed()
+  assert.deepEqual(chat.images(), [])
+  assert.equal(writes.at(-1).data.images, undefined)
+  assert.equal(contexts().at(-1).images, undefined)
+  assert.equal(get('cropBadge').hidden, true)
+  assert.equal(get('cropBadge').children.length, 0)
+  assert.equal(get('cropBadge').onclick, null)
+  assert.equal(chat.references()[0].clip, 'bell')
+})
+test('additive marquees keep earlier references and do not post partial groups on rejection', async (t) => {
+  const { chat, state, contexts, get } = fixture(t)
+  chat.region(['clip/intro'])
+  get('multiPick').onclick()
+  chat.region(['clip/bell'], [shot(state)])
+  get('multiPick').onclick()
+  chat.region(['clip/bell'], [shot(state), shot(state), shot(state)], true)
+  assert.equal(chat.references().length, 6)
+  const before = chat.selectionId(),
+    n = contexts().length
+  assert.throws(() => chat.region([], [shot(state)], true), /最多/)
+  assert.throws(() => chat.region(['clip/unknown']), /已变化/)
+  assert.throws(() => chat.region([], [shot({ ...state, version: 3 })]), /变化/)
+  assert.equal(chat.selectionId(), before)
+  assert.equal(contexts().length, n)
+  chat.disconnected()
+  assert.equal(chat.images().length, 0)
+  assert.deepEqual(
+    chat.references().map((x) => x.clip),
+    ['intro', 'bell']
+  )
+  state.version++
+  chat.refresh()
+  assert.deepEqual(chat.references(), [])
+})
+test('mirror bytes stay read-only and a host removal or a project switch releases them', async (t) => {
+  const { chat, state, contexts, writes } = fixture(t)
+  const { ref, data } = shot(state, 'review'),
+    id = randomUUID()
+  const packet = { selectionId: id, refs: [ref], images: [{ capture: ref.capture, data }] }
+  chat.peerMessage('mirror', packet)
+  assert.equal(chat.selectionId(), id)
+  assert.deepEqual(contexts().at(-1).images, packet.images)
+  assert(!writes.some((w) => w.route === 'references'))
+  chat.peerMessage('mirror', { ended: true })
+  assert.equal(chat.images().length, 0)
+  chat.region([], [shot(state)])
+  const first = state.id,
+    selectionId = chat.selectionId()
+  state.id = randomUUID()
+  chat.refresh()
+  await chat.flushed()
+  assert.equal(writes.at(-1).route, 'release-references')
+  assert.equal(writes.at(-1).id, first)
+  assert.equal(writes.at(-1).data.selectionId, selectionId)
+  assert.equal(chat.images().length, 0)
+  assert.deepEqual(contexts().at(-1).content, [])
+})
+test('a restored picture cannot claim an edit target or pass extra fields', (t) => {
+  const { chat, state } = fixture(t)
+  const { ref, data } = shot(state)
+  for (const fields of [
+    { asset: 'main', clip: 'intro' },
+    { note: 'x' },
+    { width: 0 },
+    { at: undefined },
+    { leftPct: 46 },
+    { height: 1601 },
+    { unsaved: 'no' },
+  ]) {
+    assert.throws(() => chat.region([], [{ ref: { ...ref, ...fields }, data }]), /画面/)
+  }
+  assert.deepEqual(chat.images(), [])
 })

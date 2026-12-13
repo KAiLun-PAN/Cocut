@@ -1,5 +1,6 @@
 import {
   retimeLayers,
+  alignDecisions,
   waveBars,
   tracks,
   laneAccepts,
@@ -13,7 +14,7 @@ import {
   snap,
 } from './multitrack.js'
 import { cueReference, referenceKey } from './references.js'
-import { editCaption } from './changes.js'
+import { editCaption, verifyDecisions } from './changes.js'
 const $ = (id) => document.getElementById(id)
 const put = (parent, tag, cls, text) => {
   const e = document.createElement(tag)
@@ -165,6 +166,21 @@ export function timeline({
     highlight()
     inspect(item)
     if (item) tab('inspector')
+  }
+  // A box changes editing targets without seeking, opening a different tab
+  // or replacing the image that the user just captured.
+  function focusRegion(refs) {
+    const items = refs.filter((r) => r.asset && !r.decision && !r.original)
+    const prior = referenceKey(get().selection)
+    const focus = items.find((r) => referenceKey(r) === prior) || items.find((r) => r.clip) || items[0]
+    selected = focus?.clip || null
+    if (focus) {
+      const { asset, clip, track, at, frames, from, cue } = focus
+      get().selection = { asset, clip, track, at, frames, from, cue }
+    } else get().selection = null
+    highlight()
+    inspect()
+    return get().selection
   }
   function line(frame) {
     $('snapLine').hidden = frame == null
@@ -334,6 +350,7 @@ export function timeline({
   }
   function inspect(item) {
     const box = $('inspector')
+    delete box.dataset.ref
     box.replaceChildren()
     const c = active()
     const shot = take(c)
@@ -351,6 +368,7 @@ export function timeline({
       }
       return
     }
+    box.dataset.ref = c ? 'clip/' + c.id : 'asset/' + item.id
     put(box, 'h3', '', item.name)
     if (!c) {
       if (item.revision) put(box, 'img', '').src = bin.poster(item)
@@ -989,19 +1007,28 @@ export function timeline({
     }
   }
   return {
-    async preview({ layers, primary, captions, editorRequest }, at, check) {
+    async preview({ layers, primary, captions, settings, decisions, editorRequest }, at, check) {
       const before = draft(),
         next = copy(options())
       if (layers) next.layers = layers
       if (primary) next.primary = primary
+      if (settings) {
+        Object.assign(next, settings)
+        const { layers: original, ...base } = next
+        const after = await api('preview', { options: base, version: get().version, editorRequest })
+        check()
+        verifyDecisions(get().analysis, after, decisions)
+        if (original?.length) next.layers = alignDecisions(before, after)
+      }
       for (const { cue, text } of captions) editCaption(next, cue, text)
-      await apply(next, selected, at / fps(), 'assistant', check, editorRequest)
+      await apply(next, settings ? null : selected, at / fps(), 'assistant', check, editorRequest)
       reconcile(before)
       toast('已更新选区 · 可撤销，应用后另存新版')
     },
     revise: (opt) => apply(opt, selected, cursor(), 'settings'),
     rememberText,
     references,
+    focusRegion,
     draw,
     rows,
     select,

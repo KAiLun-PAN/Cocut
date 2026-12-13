@@ -31,6 +31,32 @@ export function editCaption(options, id, value) {
     delete card.highlight
 }
 
+// A retake includes silent handles before and after the sentence. Neighboring
+// automatic pause cuts may keep part of either handle. Restore the full spoken
+// cue without also restoring those pauses or overriding an explicit cut.
+export function verifyDecisions(analysis, after, changes) {
+  const fps = analysis.meta.fps
+  for (const { id, remove } of changes) {
+    const proposal = after.proposals.find((p) => p.id === id)
+    if (!proposal || !proposal.blocked !== remove) throw Error('剪点已变化或受保护，请先核对剪点')
+    if (remove || after.spans.some((s) => s.from <= proposal.from && s.to >= proposal.to)) continue
+    const cue = proposal.type === 'retake' && analysis.cues.find((c) => c.id === proposal.cue)
+    const overlap = after.proposals.filter(
+      (p) => !p.blocked && p.from < proposal.to && p.to > proposal.from
+    )
+    if (
+      !cue ||
+      !overlap.length ||
+      overlap.some((p) => p.type !== 'pause') ||
+      !after.spans.some(
+        (s) => s.from <= Math.round(cue.start * fps) && s.to >= Math.round(cue.end * fps)
+      ) ||
+      !after.captions.some((c) => c.id === cue.id)
+    )
+      throw Error('这个区间与其他剪点重叠，请先核对剪点')
+  }
+}
+
 // Three-way merge for a browser draft vs another tab or a new MCP revision.
 // Keep positions and trim handles together. Gain or opacity is independent
 // when both changes still refer to the same source and track.

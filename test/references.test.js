@@ -214,7 +214,7 @@ test(
     for (const bad of [
       { note: 'ignored' },
       { count: 0 },
-      { count: 9 },
+      { count: maxRefs + 1 },
       { count: 1.5 },
       { kind: 'draft' },
       { connectionId: randomUUID() },

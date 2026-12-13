@@ -20,6 +20,7 @@ async function harness({
   fallback,
   file,
   individual,
+  pictures,
 } = {}) {
   const requests = [],
     events = [],
@@ -70,14 +71,20 @@ async function harness({
           ? { hostCapabilities, hostContext }
           : method === 'resources/read'
             ? {
-                contents: [
-                  {
-                    uri: message.params.uri,
-                    ...(file && message.params.uri === file.resourceUri
-                      ? file.document
-                      : { text: JSON.stringify(file?.selection || mirror) }),
-                  },
-                ],
+                contents: message.params.uri.endsWith('/images')
+                  ? pictures.map(({ capture, data }) => ({
+                      uri: message.params.uri + '/' + capture,
+                      mimeType: 'image/jpeg',
+                      blob: data,
+                    }))
+                  : [
+                      {
+                        uri: message.params.uri,
+                        ...(file && message.params.uri === file.resourceUri
+                          ? file.document
+                          : { text: JSON.stringify(file?.selection || mirror) }),
+                      },
+                    ],
               }
             : method === 'ui/update-model-context'
               ? { _meta: { 'openai/modelContext': { updateId: 'context-' + id } } }
@@ -166,8 +173,8 @@ async function harness({
   }
   incoming(launch)
   if (mirror) return { control, requests, incoming, step: () => tick(), editor, events, timeout, launch }
-  const act = async (type, items = content, note) => {
-    editor.onmessage({ data: { type, content: items, note } })
+  const act = async (type, items = content, note, images) => {
+    editor.onmessage({ data: { type, content: items, note, images } })
     await setImmediate()
   }
   await act('ready')
@@ -534,4 +541,94 @@ test('native follow shows distinct popovers, consumes dismissals and rearms on t
   assert.equal(updates().at(-1).params.content.length, 3)
   assert.equal(updates().length, 2)
   assert(!requests.some((r) => r.method === 'ui/message'))
+})
+
+const cropRef = {
+  capture: '03d8d774-db0e-4fbf-a2ed-5d7939d04db4',
+  area: 'cut',
+  width: 80,
+  height: 40,
+  at: 11,
+}
+const cropFile = { capture: cropRef.capture, data: '/9j/AAAAAP/Z' }
+const crop = attachment({ ref: cropRef, title: '成片画面 00:00.46' })
+test('the panel groups a frame and pixels, removes them together, and never auto-sends', async () => {
+  const { act, incoming, requests, events, accepted } = await harness({ individual: true })
+  const picked = [content[0], crop]
+  await act('context', picked, '', [cropFile])
+  const blocks = requests.at(-1).params.content
+  assert.deepEqual(
+    blocks.map((x) => x.type),
+    ['text', 'text', 'image']
+  )
+  assert.equal(blocks[2].mimeType, 'image/jpeg')
+  assert.equal(blocks[2].data, cropFile.data)
+  assert.deepEqual(blocks[1]._meta['openai/group'], blocks[2]._meta['openai/group'])
+  assert.equal(accepted.at(-1).count, 2)
+  assert(!requests.some((r) => r.method === 'ui/message'))
+  const change = (items, id) =>
+    incoming({
+      method: 'ui/notifications/host-context-changed',
+      params: { 'openai/modelContext': { content: items, updateId: id } },
+    })
+  const obsolete = attachment({
+    ref: { ...cropRef, capture: 'c1c499a1-db00-4f40-8e07-99b4bcff5376' },
+    title: '早先的截图',
+  })
+  const before = events.length
+  change([obsolete], 'obsolete-thumbnail')
+  assert.equal(events.length, before)
+  change(
+    blocks.slice(1).map(({ _meta, ...item }) => item),
+    'removed-first'
+  )
+  assert.deepEqual(events.at(-1).keys, ['capture/' + cropFile.capture])
+  change([blocks[1]], 'removed-image')
+  assert.deepEqual(events.at(-1).keys, [])
+  await act('pin', picked, '', [cropFile])
+  const request = requests.at(-1)
+  assert.equal(request.method, 'ui/message')
+  assert.equal(request.params._meta['openai/message'].send, false)
+  assert.equal(request.params.content[2].data, cropFile.data)
+  const restored = await harness({
+    individual: true,
+    hostContext: { 'openai/modelContext': { updateId: 'existing', content: blocks } },
+  })
+  assert.deepEqual(restored.events[1].images, [cropFile])
+  assert.equal(restored.events[1].refs[1].at, 11)
+})
+test('a text-only host retains metadata, missing or unrelated image bytes are never attached', async () => {
+  const { act, requests, accepted } = await harness()
+  await act('context', [crop], '', [cropFile])
+  assert.deepEqual(requests.at(-1).params.content, [crop])
+  const count = requests.length
+  await act('context', [crop], '', [])
+  await act('context', content, '', [cropFile])
+  await act('context', [crop], '', [{ capture: cropFile.capture, data: 'file:///private' }])
+  assert.equal(requests.length, count)
+  assert.equal(accepted.length, 1)
+})
+test('a follow-only app fetches the exact crop once per new selection and never polls for pixels again', async () => {
+  const mirror = {
+    project: 'fe3f872c-36ba-453c-a2ea-60dbf56f4b4d',
+    selectionId: 'ff693c3b-b8b2-4d3a-996a-c861b44f92fd',
+    live: true,
+    references: [cropRef],
+  }
+  const { control, requests, step } = await harness({ individual: true, mirror, pictures: [cropFile] })
+  await control('follow').onclick()
+  const pulls = () =>
+    requests.filter((r) => r.method === 'resources/read' && r.params.uri.endsWith('/images'))
+  assert.equal(pulls().length, 1)
+  assert.equal(
+    pulls()[0].params.uri,
+    'cocut://projects/' + mirror.project + '/selection/' + mirror.selectionId + '/images'
+  )
+  const blocks = requests.find((r) => r.method === 'ui/update-model-context').params.content
+  assert.equal(blocks[1].data, cropFile.data)
+  await step()
+  assert.equal(pulls().length, 1)
+  mirror.references = []
+  await step()
+  assert.deepEqual(requests.at(-1).params.content, [])
 })

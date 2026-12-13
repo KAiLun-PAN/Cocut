@@ -1,7 +1,19 @@
 // The browser and the MCP resource picker must agree on IDs and frame units.
 // Never include local paths, session URLs, prompts or the contents of a file.
 const kind = { image: '图片', video: '视频', audio: '音频' }
-export const maxRefs = 8
+export const maxRefs = 128
+export const maxCaptures = 4
+export const maxImageLength = 400000
+export const maxImageEdge = 1600
+export const captureNames = {
+  cut: '成片画面',
+  source: '原片画面',
+  asset: '素材预览',
+  review: '右侧面板',
+  bin: '素材库',
+  timeline: '时间线',
+  editor: '剪辑台',
+}
 export function timeLabel(frame, fps) {
   return clock(frame / fps)
 }
@@ -12,9 +24,34 @@ export function clock(seconds) {
 }
 export function referenceKey(ref) {
   if (!ref) return null
+  if (ref.capture) return 'capture/' + ref.capture
+  if (ref.decision) return 'decision/' + ref.decision
+  if (ref.original) return 'source-caption/' + ref.cue
   if (ref.cue != null) return 'caption/' + ref.cue + '-' + ref.at
   if (ref.clip) return 'clip/' + ref.clip
   return 'asset/' + ref.asset
+}
+// Image bytes travel separately. A project snapshot, hook, URL or annotation
+// can describe a crop without accidentally embedding a copy of the pixels.
+export function captureRow(ref, fps) {
+  const label = captureNames[ref.area]
+  const title = label + (ref.at == null ? '' : ' ' + timeLabel(ref.at, fps))
+  return {
+    key: referenceKey(ref),
+    ref,
+    title,
+    chip: title,
+    detail: '截图 · ' + ref.width + ' × ' + ref.height,
+  }
+}
+export function imageBlocks(refs, images = []) {
+  return refs
+    .filter((ref) => ref.capture)
+    .map(({ capture }) => {
+      const image = images.find((item) => item.capture === capture)
+      if (!image) throw Error('截图已失效，请重新框选')
+      return { type: 'image', mimeType: 'image/jpeg', data: image.data }
+    })
 }
 // A floating inspector can outlive a chip, or point at another occurrence.
 // Only expose its item while it agrees with the exact selection.
@@ -76,13 +113,15 @@ export function references({ state, draft, dirty = false }) {
       ...attrs,
       ...(dirty ? { unsaved: true } : {}),
     }
-    const label = ref.cue != null ? '字幕 ' + ref.cue : ref.name
+    const label = ref.cue != null ? (ref.original ? '原片字幕 ' : '字幕 ') + ref.cue : ref.name
     const time = ref.track ? timeLabel(ref.at, fps) + ' – ' + timeLabel(ref.at + ref.frames, fps) : ''
-    const title = ref.track
-      ? (ref.cue != null ? label : ref.track.toUpperCase() + ' · ' + label) +
-        '  ' +
-        (start == null ? timeLabel(ref.at, fps) : clock(start))
-      : label
+    const title = ref.decision
+      ? '剪点 · ' + timeLabel(ref.from, fps)
+      : ref.track
+        ? (ref.cue != null ? label : ref.track.toUpperCase() + ' · ' + label) +
+          '  ' +
+          (start == null ? timeLabel(ref.at, fps) : clock(start))
+        : label
     const detail =
       description ||
       [
@@ -119,10 +158,51 @@ export function references({ state, draft, dirty = false }) {
       mediaRevision: c.revision || item?.revision,
     })
   }
+  const retained = new Set()
   for (const cue of draft?.captions || []) {
+    retained.add(cue.id)
     add(items.get('main'), cueReference(cue, fps), cue.text.slice(0, 96), cue.start)
   }
+  for (const cue of a.cues || [])
+    if (!retained.has(cue.id))
+      add(
+        items.get('main'),
+        { ...cueReference(cue, fps), original: true },
+        '已剪除 · 原片 ' + clock(cue.start) + ' – ' + clock(cue.end),
+        cue.start
+      )
+  const seen = new Set()
+  for (const p of draft?.proposals || []) {
+    if (!p.id || seen.has(p.id) || p.to <= p.from || p.type === 'trim') continue
+    seen.add(p.id)
+    add(
+      items.get('main'),
+      { decision: p.id, from: p.from, frames: p.to - p.from, removed: !p.blocked },
+      '原片 ' + timeLabel(p.from, fps) + ' – ' + timeLabel(p.to, fps) + ' · ' + (p.blocked || '已剪除')
+    )
+  }
   return all
+}
+// The transcript is indexed by original cue, whereas the timeline contains
+// occurrences. A discarded line can only address its original recording and
+// any explicit decision that removed it, never an unrelated replacement.
+export function cueKeys(id, index) {
+  const lines = index.filter((row) => row.ref.cue === id)
+  const keys = lines.map((row) => row.key)
+  const original = lines.find((row) => row.ref.original)?.ref
+  if (original) {
+    for (const row of index) {
+      const r = row.ref
+      if (
+        r.decision &&
+        r.removed &&
+        r.from <= original.at &&
+        r.from + r.frames >= original.at + original.frames
+      )
+        keys.push(row.key)
+    }
+  }
+  return keys
 }
 
 export function searchRefs(index, query, selected, limit = 30) {
@@ -143,7 +223,10 @@ export function attachment({ ref, title, detail, chip }, selectionId, position) 
     text: JSON.stringify({ cocut: ref, ...(typeof selectionId === 'string' ? { selectionId } : {}) }),
     _meta: {
       'openai/title': title,
-      'openai/description': detail || '可剪',
+      // Intermediate composition events (including IME input) are not
+      // annotations. The model can read the selected cue when asked.
+      'openai/description':
+        ref.unsaved && ref.cue != null ? '字幕草稿 · ' + ref.frames + ' 帧' : detail || '可剪',
       // A group is one composer popover. Even equal media names should be
       // independently visible and removable when picked more than once.
       'openai/group': { title: (position ? position + ' · ' : '') + (chip || title) },

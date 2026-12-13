@@ -18,7 +18,7 @@ export const family = (type = 'sans') =>
       : type === 'number'
         ? '"DIN Alternate", "Arial Black", "DejaVu Sans", sans-serif'
         : '"Helvetica Neue", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "WenQuanYi Zen Hei", "Arial", sans-serif'
-export function tools(c) {
+export function tools(c, onText) {
   function box(x, y, w, h, color, r = 0, border, line = 1) {
     if (w <= 0 || h <= 0) return
     c.beginPath()
@@ -82,6 +82,18 @@ export function tools(c) {
     }
     c.fillStyle = color
     c.fillText(str, x, y)
+    // Only the editor requests hit regions, once at the start of a drag.
+    // Include the current rotation, translation and animated scale.
+    if (onText && c.globalAlpha > 0.05 && str.trim()) {
+      const len = Math.min(width, max)
+      const left = x - (align === 'left' ? 0 : align === 'right' ? len : len / 2)
+      const { a, b, c: skew, d, e, f } = c.getTransform()
+      const cx = left + len / 2,
+        h = size * 1.12
+      const w0 = Math.abs(a * len) + Math.abs(skew * h)
+      const h0 = Math.abs(b * len) + Math.abs(d * h)
+      onText(a * cx + skew * y + e - w0 / 2, b * cx + d * y + f - h0 / 2, w0, h0)
+    }
     c.restore()
     return Math.min(width, max)
   }

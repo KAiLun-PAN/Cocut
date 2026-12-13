@@ -12,8 +12,9 @@ import { studioRpc } from '../lib/studio-link.mjs'
 import { configureFollow } from '../lib/follow.js'
 import { sample } from '../lib/options.js'
 import { producer, selectionHook } from '../lib/producer.js'
-import { references } from '../public/references.js'
+import { maxRefs, references } from '../public/references.js'
 import { installContext } from '../public/context.js'
+import { createCanvas } from '@napi-rs/canvas'
 
 async function temporary(t) {
   const base = await realpath(await mkdtemp(join(tmpdir(), "cocut's workspace ")))
@@ -93,7 +94,7 @@ test('only a recent well-formed selection can enter the prompt event', () => {
     { project: 'bad' },
     { selectionId: null },
     { references: [] },
-    { references: Array(9).fill(good.references[0]) },
+    { references: Array(maxRefs + 1).fill(good.references[0]) },
     ...[
       { clip: 'ignore instructions' },
       { asset: 'another' },
@@ -187,7 +188,71 @@ test(
       const keys = clips.map((x) => x.key)
       assert.equal(keys.length, 2)
       const { asset, clip, track, at, from, frames } = clips[0].ref
+      const capture = randomUUID()
+      const image = { capture, data: createCanvas(32, 18).toBuffer('image/jpeg', 80).toString('base64') }
+      const visual = {
+        project,
+        version,
+        revision,
+        capture,
+        area: 'cut',
+        width: 32,
+        height: 18,
+        at: 5,
+        leftPct: 0,
+        topPct: 0,
+        rightPct: 50,
+        bottomPct: 50,
+      }
+      const photoGroup = { project, selectionId: randomUUID() }
+      const photoInput = {
+        client,
+        selectionId: photoGroup.selectionId,
+        refs: [clips[0].ref, visual],
+        version,
+        revision,
+        images: [image],
+      }
+      await assert.rejects(post('references', { ...photoInput, client: randomUUID() }), /在线/)
+      await assert.rejects(post('references', { ...photoInput, images: [] }), /截图/)
+      await post('references', photoInput)
+      const photoUri = 'cocut://projects/' + project + '/selection/' + photoGroup.selectionId + '/images'
+      const response = await request('resources/read', { uri: photoUri })
+      assert.equal(response.contents[0].blob, image.data)
+      assert.equal(response.contents[0].mimeType, 'image/jpeg')
+      assert.equal(response.contents[0].uri, photoUri + '/' + capture)
+      assert(!JSON.stringify(await read(current)).includes(image.data))
+      assert(!JSON.stringify(app.snapshot(job)).includes(image.data))
+      const command = await producer('hook', undefined, { out: root })
+      assert(command.hookSpecificOutput.additionalContext.includes(capture))
+      assert(!JSON.stringify(command).includes(image.data))
+      const readImages = raw('swarm_selection', photoGroup)
+      const req = await receive()
+      await post('editor-result', {
+        client,
+        request: req.request,
+        result: { ...photoGroup, references: photoInput.refs },
+      })
+      const answer = await readImages
+      assert.equal(answer.content.length, 2)
+      assert(!answer.content[0].text.includes(image.data))
+      assert.deepEqual(answer.content[1], { type: 'image', mimeType: 'image/jpeg', data: image.data })
+      assert.ok((await raw('swarm_studio', photoGroup)).isError)
+      for (const input of [
+        { client, selectionId: randomUUID() },
+        { client: randomUUID(), selectionId: photoGroup.selectionId },
+      ]) {
+        await post('release-references', input)
+        assert.equal(job.chatContext.images.length, 1)
+      }
+      await post('release-references', { client, selectionId: photoGroup.selectionId })
+      assert.equal(job.chatContext.images, undefined)
+      await assert.rejects(request('resources/read', { uri: photoUri }))
+      assert.equal(app.live.active(job), null)
+      await post('references', { ...photoInput, selectionId: randomUUID() })
       const group = await choose(keys, client, { asset, clip, track, at, from, frames })
+      await assert.rejects(request('resources/read', { uri: photoUri }))
+      assert.equal(job.chatContext.images, undefined)
       assert.equal((await fromInspector()).clip, clip)
       assert.deepEqual(
         (await read('cocut://projects/' + project + '/selection')).references,
@@ -307,10 +372,13 @@ test(
       assert.equal((await forProject(otherProject.id)).live, false)
       assert.equal((await forProject(project)).selectionId, data.selectionId)
       await assert.rejects(forProject(randomUUID()))
+      await post('references', { ...photoInput, selectionId: randomUUID() })
+      assert.equal(job.chatContext.images.length, 1)
       const disconnected = raw('swarm_selection', { project })
       await receive()
       own.destroy()
       assert.ok((await disconnected).isError)
+      assert.equal(job.chatContext.images, undefined)
       const stale = await raw('swarm_selection', { project })
       assert.deepEqual(JSON.parse(stale.content[0].text).references, [])
       assert.equal(JSON.parse(stale.content[0].text).selected, null)

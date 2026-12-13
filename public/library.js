@@ -261,5 +261,6 @@ export function assetBin({
     url,
     all,
     isOpen: () => !preview.hidden,
+    active: () => active,
   }
 }
