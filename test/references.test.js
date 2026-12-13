@@ -139,6 +139,15 @@ test(
     assert.equal(ui.mimeType, 'text/html;profile=mcp-app')
     assert.deepEqual(ui._meta.ui.csp.frameDomains, [new URL(app.url).origin])
     assert.equal(ui._meta['openai/ui'].preferredDisplayMode, 'fullscreen')
+    const oldUri = 'ui://cocut/studio-0.12.0.html'
+    const cached = (await client.readResource({ uri: oldUri })).contents[0]
+    assert.deepEqual(cached, { ...ui, uri: oldUri })
+    await assert.rejects(client.readResource({ uri: 'ui://cocut/studio-unknown.html' }))
+    const listedApps = (await client.listResources()).resources.filter((r) => r.uri.startsWith('ui://'))
+    assert.deepEqual(
+      listedApps.map((app) => app.uri),
+      [ui.uri]
+    )
     const get = (url, init) => fetch(new URL(url, app.url), init)
     const post = (route, payload, headers = {}) =>
       get(route + '?id=' + job.id, {

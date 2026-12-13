@@ -26,11 +26,13 @@ node "$cli" doctor
 
 加 `--dry-run` 查看注册计划。Codex 的 `mcp add` 和 OpenClaw 使用客户端的服务配置，Claude Code 使用当前项目的 local 范围。素材根目录由 `--root` 限定，提交钩子另外校验工作目录。OpenClaw 旧版若无 `mcp` 命令，先报告版本和限制。不要自动升级。远程客户端需要在能访问素材和剪辑台的同一台机器上运行服务。
 
+选区跟随会在项目里的 `.codex/hooks.json` 或 `.claude/settings.local.json` 写入本机命令。保留文件中的其他配置，请勿把本机路径、私人素材或 `.cocut` 目录提交到公开仓库。
+
 ## 验收
 
 - 重新连接 MCP。应能列出 `swarm_studio`、`swarm_selection` 和 `swarm_preview`。当前对话不能热加载时，说明客户端需要的最少重连步骤。不要中断用户正在做的事。
 - 空会话调用 `swarm_studio({})`。若客户端没有应用视图，使用 `swarm_open` 的 `{"demo":true,"multitrack":true}`，在当前对话里提供返回的本机 `studio` 链接。已有项目时保留它，单独打开示例。等待 `swarm_status` 进入 `review` 或 `ready`。测试只用自带素材。
-- 宿主未重连时也可以用 `node "$cli" studio --root . --out .cocut` 在前台运行样片并打开终端给出的本机网址。先检查本目录没有运行中的剪辑台，已启动时直接复用。之后再连接的服务会共享这个窗口。
+- 宿主未重连时也可以用 `node "$cli" studio --root . --out .cocut` 启动本机剪辑台。命令会复用已有服务，保留当前项目。打开命令返回的本机网址。若提示按 Ctrl+C 停止，工作时请保留此进程。之后接入的 Agent 会共享这个窗口。
 - 在样片中选择片头和钟声。能操作页面的 Agent 可以完成这一步。用 `swarm_selection` 核对两个片段及起点。用户要求试剪时，用刚读到的 `project`、`selectionId`、`previewKey` 调用 `swarm_preview`。仅在用户要求时应用或导出。明确报告已经验证的步骤和客户端仍需用户确认的步骤。
 - 接到选区的请求时，优先使用随消息携带的组编号。切换选区、版本变化或失去连接后重新核对。可剪不仿制宿主输入框。原生标签、全屏和跟随支持见[兼容说明](docs/mcp.md#selection-and-drafts)。
 

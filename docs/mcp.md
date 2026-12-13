@@ -41,6 +41,8 @@ The last command only emits a JSON stdio entry. The others use the official host
 
 The default installation uses `mcp --share`. It starts Studio on demand, or connects to the owner's Studio when one is already listening in that root. Installation requires no background daemon. The owning process must stay alive. If it closes, reconnect, call `swarm_resume` for a saved project and reopen the new link. Apply local drafts before closing. For a process-private board use `cocut mcp --root .`. A private ASR registration uses `--asr`. To share an ASR-enabled timeline start Studio with `--asr` and register with `--connect`.
 
+Running `cocut studio` in that folder reuses the live Studio and prints its editor link. An empty service starts a sample. Upgrading a running gateway can leave a cached Studio resource URI. Cocut accepts earlier entry points from released versions 0.8 through 0.12 and serves the current app with the current loopback origin. Reopen the app if a previous tab still shows the old UI.
+
 ### Optional project submit hook
 
 `--follow-workspace .` is opt-in for Codex and Claude Code. It installs a small, versioned Node adapter and a single project [Codex hook](https://developers.openai.com/codex/hooks) or [Claude hook](https://code.claude.com/docs/en/hooks#userpromptsubmit). Review trust in your client. The command changes if its script or scope changes. The installer never grants trust. Keep machine-specific configuration out of source control.
