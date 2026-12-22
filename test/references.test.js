@@ -146,11 +146,15 @@ test(
     assert.equal(ui.mimeType, 'text/html;profile=mcp-app')
     assert.deepEqual(ui._meta.ui.csp.frameDomains, [new URL(app.url).origin])
     assert.equal(ui._meta['openai/ui'].preferredDisplayMode, 'fullscreen')
-    for (const oldUri of ['ui://cocut/studio-0.12.0.html', 'ui://cocut/studio-0.15.0.html']) {
+    for (const oldUri of [
+      'ui://cocut/studio-0.12.0.html',
+      'ui://cocut/studio-0.15.0.html',
+      'ui://cocut/studio-0.15.1.html',
+    ]) {
       const cached = (await client.readResource({ uri: oldUri })).contents[0]
       assert.deepEqual(cached, { ...ui, uri: oldUri })
     }
-    await assert.rejects(client.readResource({ uri: 'ui://cocut/studio-0.16.0.html' }))
+    await assert.rejects(client.readResource({ uri: 'ui://cocut/studio-0.17.0.html' }))
     await assert.rejects(client.readResource({ uri: 'ui://cocut/studio-unknown.html' }))
     const listedApps = (await client.listResources()).resources.filter((r) => r.uri.startsWith('ui://'))
     assert.deepEqual(
@@ -178,7 +182,7 @@ test(
     const icon = await get('cocut.svg')
     assert.equal(icon.headers.get('Content-Type'), 'image/svg+xml')
     const info = client.getServerVersion()
-    assert.equal(info.title, '可剪 Cocut')
+    assert.equal(info.title, '可剪 CoCut')
     assert.equal(
       info.icons[0].src,
       'data:image/svg+xml;base64,' + Buffer.from(await icon.text()).toString('base64')

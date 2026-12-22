@@ -1,4 +1,4 @@
-# <img src="public/cocut.svg" width="30" height="30" alt=""> Cocut · 可剪
+# <img src="public/cocut.svg" width="30" height="30" alt=""> CoCut · 可剪
 
 An open-source, local-first video editor for speech and scenic montages. Preview non-destructive cuts in your browser or edit through Codex, Claude Code and other MCP clients. No Cocut account or paid model is required.
 
@@ -6,11 +6,17 @@ An open-source, local-first video editor for speech and scenic montages. Preview
 
 The sample replay reconstructs 45 recorded editing operations in 15.75 seconds. The cursor paths adapt to the visible editor, with up to 28 pointers on a wide display. See the project log for actual task and model activity. Run `node scripts/preview.js` to regenerate the GIF, cover and 60 fps MP4.
 
-## Ask your agent to install Cocut
+## CoCut Lab timeline
+
+Click the preview or press **F** to reference one frame with its timecode. Pinch to zoom the timeline, drag clip edges to trim, or position a caption across the whole video. The desktop plugin can attach the frame in hosts with image support. A clean installation creates an editable five-track sample.
+
+> Install or update CoCut Lab using https://github.com/KAiLun-PAN/Cocut/blob/v0.16.0/INSTALL.md#cocut-lab and open it in this chat. Keep my existing project, or use the bundled sample on first launch.
+
+## Ask your agent to install classic CoCut
 
 Open a dedicated media project in your agent and paste this request.
 
-> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.15.1/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify a group of clips and a cropped frame with the bundled sample.
+> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.16.0/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify a group of clips and a cropped frame with the bundled sample.
 
 [Install and remove](INSTALL.md) · [Watch a 15-second edit across four selections](https://github.com/KAiLun-PAN/Cocut/releases/download/v0.13.0/Cocut-0.13.0-selection.mp4)
 
@@ -62,7 +68,7 @@ The three references stay highlighted. Undo all three changes with Cmd/Ctrl+Z, o
 npx -y github:KAiLun-PAN/Cocut studio --app
 ```
 
-Keep the terminal open. Ask Codex to open Cocut in the current conversation, or open **可剪 Cocut** from Plugins to use the plugin’s own thread. A restart may be needed. Native fullscreen, attachment display and networking require client support.
+Keep the terminal open. Ask Codex to open Cocut in the current conversation, or open **可剪 CoCut** from Plugins to use the plugin’s own thread. A restart may be needed. Native fullscreen, attachment display and networking require client support.
 
 ### Register MCP
 
@@ -75,7 +81,7 @@ cocut install openclaw --root .
 cocut install stdio --root .
 ~~~
 
-In Codex desktop, restart after a local plugin update and choose **可剪 Cocut** in the thread’s new-tab menu. A supported composer can show separate references. The composer’s own **+** menu is for manual mentions. In other MCP Apps hosts, open `swarm_studio`. Use Shift, Cmd, Ctrl or **多选** to select up to 128 items. Click the count to review or remove them. Keep the conversation in the host. In clients with MCP Apps context support, a click updates the conversation. To keep an existing browser timeline, request `swarm_studio` with `follow=true` and choose **跟随本机选区** in the companion panel. In a plain MCP client, ask the agent to read `swarm_selection`. The optional `--follow-workspace .` installs a project submit hook. Review it in the host. Context added on submission may have no visible chip.
+In Codex desktop, restart after a local plugin update and choose **可剪 CoCut** in the thread’s new-tab menu. A supported composer can show separate references. The composer’s own **+** menu is for manual mentions. In other MCP Apps hosts, open `swarm_studio`. Use Shift, Cmd, Ctrl or **多选** to select up to 128 items. Click the count to review or remove them. Keep the conversation in the host. In clients with MCP Apps context support, a click updates the conversation. To keep an existing browser timeline, request `swarm_studio` with `follow=true` and choose **跟随本机选区** in the companion panel. In a plain MCP client, ask the agent to read `swarm_selection`. The optional `--follow-workspace .` installs a project submit hook. Review it in the host. Context added on submission may have no visible chip.
 
 For a desktop chat that accepts pasted image files, press **Shift+C** in Cocut and paste into an empty draft. Each selected clip gets a still with its ID and frame range. A crop keeps its original pixels. This was tested with three separate attachments in the macOS Doubao app. The images are static. Live edits require a connected agent. Review privacy before pasting, as the receiving app may upload attachments immediately.
 
@@ -83,7 +89,7 @@ The same MCP session can receive independent role patches concurrently. One coor
 
 ## Bin and timeline
 
-Use **可剪 Cocut → 新建剪辑** to choose the primary video. Drop other local video, image or audio files in the bin. Select a card to preview it, then drag it to V2 or V3 for pictures, A2 or A3 for audio. Trim handles, reorder linked picture and sound, split a clip, and edit captions. Press **应用修改** to save a verified version before closing. The menu contains saved versions. Browser imports are project copies, up to 4 GB per file.
+Use **可剪 CoCut → 新建剪辑** to choose the primary video. Drop other local video, image or audio files in the bin. Select a card to preview it, then drag it to V2 or V3 for pictures, A2 or A3 for audio. Trim handles, reorder linked picture and sound, split a clip, and edit captions. Press **应用修改** to save a verified version before closing. The menu contains saved versions. Browser imports are project copies, up to 4 GB per file.
 
 An agent can report work in progress in the bin and link a generated clip to its local code. Rebuilding the linked media refreshes the draft. A browser can reconcile a new agent proposal with unsaved edits. See the [studio walkthrough](docs/studio.md) and [seven concurrent proposals](test/mcp.test.js).
 

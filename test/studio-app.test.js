@@ -685,3 +685,49 @@ test('a follow-only app fetches the exact crop once per new selection and never 
   await step()
   assert.deepEqual(requests.at(-1).params.content, [])
 })
+
+test('Lab selections replace native context, preserve text-only clips and accept host removal', async () => {
+  const { references } = await import('../lab/web/references.js')
+  const { act, requests, incoming, events } = await harness({ individual: true })
+  const s = {
+    selectionId: 'local-1',
+    revision: 7,
+    rate: '30/1',
+    project: 'test',
+    items: [
+      {
+        clip: 'title1',
+        track: '图文',
+        type: 'title',
+        text: '7天',
+        timeline: { start: 46, endExclusive: 103, time: '00:01.533 – 00:03.433' },
+        frames: 57,
+      },
+      {
+        clip: 'shot1',
+        track: '主视频',
+        type: 'video',
+        name: '镜头 1',
+        asset: 'main',
+        timeline: { start: 46, endExclusive: 103, time: '00:01.533 – 00:03.433' },
+        source: { start: 80, endExclusive: 137 },
+        frames: 57,
+      },
+    ],
+  }
+  const both = references(s)
+  await act('context', both)
+  assert.deepEqual(requests.at(-1).params.content, both)
+  assert.match(both[0]._meta['openai/title'], /7天/)
+  assert.equal(JSON.parse(both[1].text).cocut.from, 80)
+  incoming({
+    method: 'ui/notifications/host-context-changed',
+    params: { 'openai/modelContext': { updateId: 'dismiss', content: both.slice(0, 1) } },
+  })
+  assert.deepEqual(events.at(-1).keys, ['clip/title1'])
+  await act('context', both.slice(1))
+  assert.deepEqual(requests.at(-1).params.content, both.slice(1))
+  await act('context', [])
+  assert.deepEqual(requests.at(-1).params.content, [])
+  assert(!requests.some((x) => x.method === 'ui/message'))
+})

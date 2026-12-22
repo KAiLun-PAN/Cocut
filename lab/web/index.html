@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>CoCut Lab · 多轨剪辑台</title>
+    <link rel="icon" href="cocut.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="caption.css" />
+    <link rel="stylesheet" href="drag.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand"><img src="cocut.svg" alt="" />CoCut</div>
+      <div id="project"></div>
+      <div class="actions">
+        <small id="renderStatus" role="status" hidden></small>
+        <button id="pending" popovertarget="requests" data-icon="star" hidden></button>
+        <button
+          id="activity"
+          title="操作记录"
+          aria-label="操作记录"
+          data-icon="history"
+          popovertarget="log"
+        ></button>
+        <button id="more" title="更多" aria-label="更多" data-icon="more" popovertarget="menu"></button>
+        <button class="primary" id="export" data-icon="export">导出视频</button>
+      </div>
+      <div id="log" popover>
+        <div class="row"><b>操作记录</b><small id="live">本机连接中</small></div>
+        <div id="history"></div>
+      </div>
+      <div id="menu" popover>
+        <button id="switchProject" data-icon="layers" hidden></button>
+        <button id="plugin" data-icon="layers">新类型</button>
+        <button id="json" data-icon="code">工程 JSON</button>
+        <button id="reset" title="恢复体验工程，可撤销" data-icon="undo">重置副本</button>
+      </div>
+      <div id="requests" popover></div>
+    </header>
+    <main>
+      <aside class="library">
+        <div class="row heading">
+          <b>素材</b
+          ><button id="import" data-icon="plus" title="导入素材" aria-label="导入素材">导入</button>
+        </div>
+        <input
+          type="file"
+          id="files"
+          accept="video/mp4,video/webm,video/quicktime,audio/*,image/jpeg,image/png,image/webp"
+          hidden
+          multiple
+        />
+        <div id="assets"></div>
+      </aside>
+      <section class="viewer">
+        <div id="monitor">
+          <div id="stage"><canvas id="titles"></canvas></div>
+        </div>
+        <div class="transport">
+          <div><span id="time"></span> <span id="total"></span></div>
+          <div>
+            <button data-icon="prev" id="prev" title="上一帧 ←"></button
+            ><button data-icon="play" id="play" title="播放 / 暂停 空格"></button
+            ><button data-icon="next" id="next" title="下一帧 →"></button>
+          </div>
+          <div>
+            <button
+              id="pickFrame"
+              title="引用当前帧 F"
+              aria-label="引用当前帧"
+              aria-keyshortcuts="F"
+              aria-pressed="false"
+              data-icon="camera"
+            >
+              <span>引用帧</span>
+            </button>
+            <button data-icon="volume" id="sound" title="静音"></button>
+            <button id="full" title="放大预览" data-icon="expand"></button>
+          </div>
+        </div>
+      </section>
+      <aside class="inspector" oai-annotation-container>
+        <div class="row heading">
+          <b id="sectionTitle">工程</b>
+          <button id="details" title="选区信息" aria-label="选区信息" data-icon="code" hidden></button>
+        </div>
+        <div id="selection" hidden>
+          <div id="inspect"></div>
+          <div class="row" id="refRow">
+            <span id="refStatus" role="status"></span>
+            <button id="annotate" hidden title="打开 GPT 原生标注">引用到对话</button>
+            <button id="copy" title="复制选区" aria-label="复制选区" data-icon="copy"></button>
+          </div>
+        </div>
+        <div id="summary"></div>
+      </aside>
+    </main>
+    <section class="timeline">
+      <div class="row toolbar">
+        <div class="actions">
+          <button id="undo" data-icon="undo" title="撤销 ⌘Z"></button
+          ><button id="redo" data-icon="redo" title="重做 ⇧⌘Z"></button> <i class="sep"></i
+          ><button id="addText" data-icon="text" title="加文字" aria-label="加文字"></button>
+          <button
+            id="here"
+            data-icon="layers"
+            title="选中当前画面的片段"
+            aria-label="选中当前画面的片段"
+          ></button>
+          <button id="rangeMode" data-icon="range" title="框选片段 R" aria-label="框选片段"></button>
+          <button id="multi" data-icon="multi" title="多选 Shift" aria-label="多选"></button>
+          <button
+            id="split"
+            data-icon="split"
+            title="在播放头分割 ⌘B"
+            aria-label="分割片段"
+            disabled
+          ></button>
+          <button
+            id="deleteClip"
+            data-icon="trash"
+            title="删除片段 ⌫"
+            aria-label="删除片段"
+            disabled
+          ></button>
+          <span id="tip">拖选片段</span>
+        </div>
+        <div id="previewing" hidden>
+          <span>提案预览</span><button id="exitPreview">退出预览</button
+          ><button class="primary" id="acceptPreview">应用</button>
+        </div>
+        <div class="actions">
+          <button id="crew" hidden><i aria-hidden="true"></i><span>协作回放</span></button>
+          <button id="zoomOut" title="缩小时间轴" aria-label="缩小时间轴">−</button>
+          <input
+            id="zoom"
+            aria-label="缩放时间轴"
+            title="双指捏合或按住 Ctrl / ⌘ 滚轮缩放"
+            type="range"
+            min="1"
+            max="32"
+            value="1"
+            step=".01"
+          />
+          <button id="zoomIn" title="放大时间轴" aria-label="放大时间轴">+</button>
+        </div>
+      </div>
+      <div id="scroll"><div id="grid" oai-annotation-container></div></div>
+      <div id="hands" aria-hidden="true"></div>
+    </section>
+    <dialog id="dialog">
+      <div class="row">
+        <b id="dialogTitle"></b><button id="close" data-icon="close" title="关闭"></button>
+      </div>
+      <div id="dialogBody"></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

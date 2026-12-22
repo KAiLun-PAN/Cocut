@@ -56,10 +56,14 @@ test('the play mark faces right while flying pointers keep their northwest tip a
   const icon = await readFile(new URL('../public/cocut.svg', import.meta.url), 'utf8')
   const studio = await readFile(new URL('../public/index.html', import.meta.url), 'utf8')
   const logo = await readFile(new URL('../public/wordmark.svg', import.meta.url), 'utf8')
-  for (const svg of [icon, logo]) {
-    assert.ok(svg.includes('d="' + markPath + '"'))
-    assert.ok(svg.includes('rotate(130.245)'))
-  }
+  const dart = icon.match(/<path[^>]+ d="([^"]+)"/)[1]
+  assert.ok(logo.includes('d="' + dart + '"'))
+  assert.match(logo, />CoCut</)
+  const brand = new Path2D(dart)
+  const ctx = createCanvas(100, 100).getContext('2d')
+  assert.ok(ctx.isPointInPath(brand, 89, 46))
+  assert.ok(!ctx.isPointInPath(brand, 22, 46))
+  assert.ok(ctx.isPointInPath(brand, 21, 14) && ctx.isPointInPath(brand, 19, 84))
   assert.match(studio, /<img src="wordmark.svg"/)
   assert.match(studio, /<use href="#cocutMark" stroke="white"/)
   const c = createCanvas(56, 56).getContext('2d')

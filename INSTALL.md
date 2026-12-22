@@ -1,8 +1,32 @@
-# 把可剪 Cocut 接到当前 Agent
+# 安装 CoCut
+
+## CoCut Lab
+
+> 请按 https://github.com/KAiLun-PAN/Cocut/blob/v0.16.0/INSTALL.md#cocut-lab 安装或更新 CoCut Lab，在当前对话打开剪辑台，保留已有工程，首次使用就加载内置样片。
+
+这一节用于新版多轨剪辑台。使用 Codex 桌面端的当前对话时，只需安装 **CoCut Lab 0.7.1**。下方经典版是另一个入口，两个插件可以并存。
+
+1. 在 macOS 上检查 `node -v`、`npm -v` 和 `codex plugin --help`。需要 Node.js 22.14 或更高版本和支持本地插件的 Codex CLI。已有 CoCut Lab 时，先用 `codex plugin list --marketplace cocut-lab-local --json` 核对版本。若 0.7.1 或更高版本已经启用并可用，保留原有安装和绑定，直接打开。
+2. 若需安装，从本仓库的固定标签获取程序。安装器只注册用户本机的 CoCut Lab，不注册提交钩子。若正在用旧源码版，先在其目录执行 `node lab/agent.js studio-state` 核实当前工程。升级时可把原来的 `runs` 目录绝对路径作为 `COCUT_LAB_HOME` 传给安装器，保留其绑定和历史。不要自动切换到其他素材目录。
+
+```sh
+dir="$HOME/.cocut/versions/v0.16.0"
+npm install --prefix "$dir" --no-save --no-package-lock --no-audit --no-fund github:KAiLun-PAN/Cocut#v0.16.0
+pkg="$dir/node_modules/@kailun-pan/cocut"
+node "$pkg/lab/install.js"
+```
+
+3. 没有绑定时会在 `~/.cocut/lab-demo` 创建可编辑的「山色初晓」。已有安装版绑定时复用已有工程。若用户明确指定了另一个工程，执行 `node "$pkg/lab/install.js" --project "/素材目录/.cocut/工程UUID"`。重开插件以读取新绑定。切换绑定不会删除旧工程。
+4. 在当前对话调用 `cocut_lab_open`，或从右侧的「＋」打开 **CoCut Lab**。若新安装的工具还未加载，请重新启动桌面客户端再打开。可用 `node "$pkg/lab/standalone.js"` 临时在浏览器查看，普通网页无法保证左侧输入框显示原生引用。
+5. 用双指在时间线上捏合。按 ← 或 → 定位，再点预览画面或按 F。用 `cocut_lab_selection` 核验单帧的时间点、帧号和画面。只有用户要求修改时才提交编辑，提交前重新读取选区和版本。详见[剪辑与撤销](lab/README.md)。
+
+只想运行本地网页时，完成上面的 npm 安装后，改用 `node "$pkg/lab/setup.js"` 和 `node "$pkg/lab/standalone.js"`，无需安装桌面插件。卸载插件可执行 `codex plugin remove cocut-lab@cocut-lab-local`，保留工程、示例与历史数据。
+
+## 经典版 CoCut
 
 把下面这句话发给能运行本机命令的 Agent。请先把当前工作目录切到准备用来剪片的项目。
 
-> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.15.1/INSTALL.md 给这个 Agent 安装可剪，只接当前项目。支持时打开当前对话的可剪面板，用自带样片验证框选片段和画面截图。
+> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.16.0/INSTALL.md 给这个 Agent 安装可剪，只接当前项目。支持时打开当前对话的可剪面板，用自带样片验证框选片段和画面截图。
 
 ## 安装流程
 
@@ -11,8 +35,8 @@
 3. 在当前项目中选择一行注册命令。只有在用户要求自动跟随时才加 `--follow-workspace .`。它写入项目级的提交钩子。由用户在客户端审核信任。不要替用户信任、发送对话或打开额外权限。
 
 ```sh
-dir="$HOME/.cocut/versions/v0.15.1"
-npm install --prefix "$dir" --no-save --no-package-lock --no-audit --no-fund github:KAiLun-PAN/Cocut#v0.15.1
+dir="$HOME/.cocut/versions/v0.16.0"
+npm install --prefix "$dir" --no-save --no-package-lock --no-audit --no-fund github:KAiLun-PAN/Cocut#v0.16.0
 cli="$dir/node_modules/@kailun-pan/cocut/bin/cocut.js"
 node "$cli" doctor
 ```
@@ -33,7 +57,7 @@ node "$cli" doctor
 
 ## 验收
 
-- Codex 桌面端更新本地插件后由用户重启客户端，回到要剪片的对话，选择右侧标签栏的 **＋ → 可剪 Cocut**。[OpenAI 本地插件说明](https://developers.openai.com/plugins/build/plugins#install-a-local-plugin-manually)介绍了安装、缓存和重启。不要关闭用户的客户端或代为确认权限。
+- Codex 桌面端更新本地插件后由用户重启客户端，回到要剪片的对话，选择右侧标签栏的 **＋ → 可剪 CoCut**。[OpenAI 本地插件说明](https://developers.openai.com/plugins/build/plugins#install-a-local-plugin-manually)介绍了安装、缓存和重启。不要关闭用户的客户端或代为确认权限。
 - 重新连接 MCP。应能列出 `swarm_studio`、`swarm_selection` 和 `swarm_preview`。当前对话不能热加载时，说明客户端需要的最少重连步骤。不要中断用户正在做的事。
 - 空会话调用 `swarm_studio({})`。若客户端没有应用视图，使用 `swarm_open` 的 `{"demo":true,"multitrack":true}`，在当前对话里提供返回的本机 `studio` 链接。已有项目时保留它，单独打开示例。等待 `swarm_status` 进入 `review` 或 `ready`。测试只用自带素材。
 - 宿主未重连时也可以用 `node "$cli" studio --root . --out .cocut` 启动本机剪辑台。命令会复用已有服务，保留当前项目。打开命令返回的本机网址。若提示按 Ctrl+C 停止，工作时请保留此进程。之后接入的 Agent 会共享这个窗口。
@@ -50,6 +74,6 @@ node "$cli" doctor
 
 ## English
 
-> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.15.1/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify a group of clips and a cropped frame with the bundled sample.
+> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.16.0/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify a group of clips and a cropped frame with the bundled sample.
 
 Use the stable installation above, then choose the row for the active client. Omit `--follow-workspace .` unless the user wants a project submit hook. Preserve existing registrations and leave host trust decisions to the user. Reconnect, list the tools and open `swarm_studio`, or use `swarm_open` with `demo` and `multitrack` both true. Confirm two selected sample clips through `swarm_selection` before claiming live integration. See the [MCP guide](docs/mcp.md) for scope and client differences.

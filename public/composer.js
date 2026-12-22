@@ -320,13 +320,13 @@ export function composer({
           ? 'Agent 已读取选区，输入框的引用需由对话面板接收'
           : canAttach
             ? '选区将同步到当前对话'
-            : '网页模式 · 打开当前对话右侧的「可剪 Cocut」应用可自动同步')
+            : '网页模式 · 打开当前对话右侧的「可剪 CoCut」应用可自动同步')
     badge.setAttribute('data-confirmed', String(!offline && (seen === id || delivered === id)))
     const help = $('refSource')
     help.hidden = !n || !browser
     if (!help.hidden)
       help.textContent =
-        '网页选区可供 Agent 读取。要在输入框看到引用，请从当前对话右上角的「＋」打开「可剪 Cocut」。'
+        '网页选区可供 Agent 读取。要在输入框看到引用，请从当前对话右上角的「＋」打开「可剪 CoCut」。'
     $('linkSelection').hidden = !!(
       n ||
       !host ||

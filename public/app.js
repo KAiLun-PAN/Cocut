@@ -1329,7 +1329,7 @@ function refresh() {
   $('source').disabled = !a
   $('asrLabel').hidden = !state.allowAsr
   $('name').textContent = state.demo ? '山色初晓' : (state.name || '新项目').replace(/\.[^.]*$/, '')
-  $('infoTitle').textContent = state.name || '可剪 Cocut'
+  $('infoTitle').textContent = state.name || '可剪 CoCut'
   document.body.classList.toggle('working', working)
   document.body.classList.toggle('pending', !!state.pending?.length)
   if (!dirty) document.body.classList.remove('draft')

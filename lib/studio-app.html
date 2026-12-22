@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>可剪 Cocut</title>
+    <title>可剪 CoCut</title>
     <style>
       :root {
         color-scheme: dark;
@@ -86,7 +86,7 @@
   </head>
   <body>
     <main id="waiting">
-      <h1>可剪 Cocut</h1>
+      <h1>可剪 CoCut</h1>
       <p id="info">正在连接本机剪辑台…</p>
       <ul id="picks" aria-label="本机选区"></ul>
       <button id="follow" hidden aria-pressed="false">跟随本机选区</button>
@@ -248,6 +248,12 @@
         return wire
       }
       function followContent(refs, selectionId) {
+        if (refs.length && refs.every((r) => r.editor === 'cocut-lab' && r.clip))
+          return refs.map((cocut) => ({
+            type: 'text',
+            text: JSON.stringify({ selectionId, cocut }),
+            _meta: { 'openai/title': (cocut.name || cocut.track) + ' · ' + cocut.time },
+          }))
         const ranges = refs.map((ref) => {
           if (ref.capture) return ref
           if (ref.decision) {
@@ -410,6 +416,7 @@
           if (uuid.test(x?.capture)) return 'capture/' + x.capture
           if (x?.decision) return 'decision/' + x.decision
           if (x?.original) return 'source-caption/' + x.cue
+          if (x?.editor === 'cocut-lab' && x.clip) return 'clip/' + x.clip
           if (!x?.asset) return null
           return x.cue != null
             ? 'caption/' + x.cue + '-' + x.at

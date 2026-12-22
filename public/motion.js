@@ -19,7 +19,7 @@ const palette = [
   '#83e3f5',
   '#cadf83',
 ]
-function pathPoint(a, b, u, bend, drag = false) {
+export function pathPoint(a, b, u, bend, drag = false) {
   const e = drag ? smooth(u) : cubic(u)
   const dx = b[0] - a[0],
     dy = b[1] - a[1]
@@ -43,7 +43,8 @@ function firstEndingAfter(segments, t) {
 // falls back to the ruler, never to the movie or a hidden control.
 function anchors(rects, area, id) {
   const { ruler, shots, audio } = rects
-  const tracks = [ruler, rects.samples, rects.marks, shots, shots, audio].filter((r) => r?.height > 0)
+  const tracks =
+    rects.lanes ?? [ruler, rects.samples, rects.marks, shots, shots, audio].filter((r) => r?.height > 0)
   const cards = [
     ...new Set([
       ...(rects.floatingMain ? [] : rects.bank),
@@ -57,7 +58,7 @@ function anchors(rects, area, id) {
       const row = tracks[clamp(Math.floor(y * tracks.length), 0, tracks.length - 1)]
       return [row.x + row.width * x, row.y + row.height * (0.23 + (0.53 * ((id * 11) % 7)) / 6)]
     }
-    if ((area === 'media' || area === 'controls') && cards.length) {
+    if ((area === 'media' || (area === 'controls' && !rects.controls)) && cards.length) {
       const card =
         cards[
           Math.min(
@@ -144,7 +145,7 @@ function trace(worker, t) {
 // every clip on screen even when there are more handles than pointers.
 export function choreography(motion, rects, viewport, gestures, seconds = 15.75) {
   const { width, height } = viewport
-  const limit = width < 610 ? 10 : width < 860 ? 16 : width < 1100 ? 22 : 28
+  const limit = rects.limit ?? (width < 610 ? 10 : width < 860 ? 16 : width < 1100 ? 22 : 28)
   const crew = motion
     .map((data, id) => ({
       id,

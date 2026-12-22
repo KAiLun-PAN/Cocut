@@ -1,0 +1,118 @@
+#grid:not(.crosshair) .draggableClip {
+  cursor: grab;
+}
+#grid:not(.crosshair) .draggableClip:hover::before,
+#grid:not(.crosshair) .draggableClip:hover::after,
+#grid:not(.crosshair) .draggableClip.editable::before,
+#grid:not(.crosshair) .draggableClip.editable::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  width: min(7px, 22%);
+  background: #f0e9ff;
+  z-index: 3;
+  cursor: ew-resize;
+}
+#grid:not(.crosshair) .draggableClip:hover::before {
+  left: 0;
+}
+#grid:not(.crosshair) .draggableClip:hover::after {
+  right: 0;
+}
+#grid:not(.crosshair) .draggableClip:not(.chosen):hover::before,
+#grid:not(.crosshair) .draggableClip:not(.chosen):hover::after {
+  opacity: 0.48;
+}
+#grid.adjusting {
+  cursor: grabbing;
+}
+#grid.adjusting.trimming {
+  cursor: ew-resize;
+}
+#grid.adjusting .clip:not(.dragging) {
+  transition: translate 0.13s ease-out;
+}
+#grid.adjusting .clip.dragging {
+  z-index: 5;
+  outline: 1.5px solid #eee9ff;
+  outline-offset: -1px;
+  cursor: grabbing;
+  background-color: color-mix(in srgb, var(--color) 36%, #1b1922);
+  box-shadow: 0 5px 16px #000a;
+  pointer-events: none;
+}
+#grid.adjusting .clip.dragging.badDrop {
+  outline-color: #ff998c;
+  background-color: #603634;
+}
+#grid.adjusting .clip.dragging .part {
+  display: none;
+}
+.dragOrigin {
+  position: absolute;
+  inset-block: 3px;
+  background: color-mix(in srgb, var(--color) 10%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--color) 55%, transparent);
+  border-radius: 4px;
+  pointer-events: none;
+}
+.dropLane {
+  position: absolute;
+  width: 100%;
+  z-index: 4;
+  background: #1f2024;
+  pointer-events: none;
+}
+.dropLane .laneName {
+  font-size: 11px;
+  color: var(--color);
+}
+.dropSite {
+  border: 1px dashed var(--color);
+  border-radius: 4px;
+  margin-block: 3px;
+}
+.dragBadge {
+  position: fixed;
+  z-index: 25;
+  border-radius: 6px;
+  padding: 5px 9px;
+  font:
+    500 11px/1.4 ui-monospace,
+    monospace;
+  font-variant-numeric: tabular-nums;
+  color: #19181c;
+  background: #eeeaff;
+  pointer-events: none;
+  box-shadow: 0 3px 14px #0007;
+}
+.dragBadge.badDrop {
+  background: #ffd7ce;
+}
+.dragGuide {
+  position: absolute;
+  top: 20px;
+  bottom: 0;
+  z-index: 5;
+  border-left: 1px dashed #ffffff80;
+  pointer-events: none;
+}
+.dragGuide.snap {
+  border-left: 1px solid #7aeacc;
+  box-shadow: 0 0 4px #60ecd73d;
+}
+.dragGuide.snap::before {
+  content: '';
+  position: absolute;
+  left: -3px;
+  top: 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #7aeacc;
+}
+@media (prefers-reduced-motion: reduce) {
+  #grid.adjusting .clip:not(.dragging) {
+    transition: none;
+  }
+}

@@ -28,9 +28,41 @@ export function titleState(edit, t) {
   const m = near(board.scenes, t),
     scene = m && t < (m.solidUntil ?? m.end) ? m : null
   const row = near(edit.captions, t)
-  const cue = board.style !== 'plain' && row && t < row.end + 0.09 ? row : null
+  const cue = board.style !== 'plain' && row && t < row.end + (row.exact ? 0 : 0.09) ? row : null
   return { scene, cue }
 }
+// Geometry in frame pixels, independent of the canvas display scale. X and
+// Y anchor the last line, keeping one- and two-line subtitles on one baseline.
+export function captionLayout(ctx, text, width, height, x, y) {
+  const portrait = height > width * 1.18
+  const k = Math.min(width, height) / 1080
+  const lines = splitTitle(text, portrait ? 15 : 24, true)
+  const size = (portrait ? 59 : 52) * k
+  const rowHeight = (portrait ? 77 : 65) * k
+  const maxWidth = Math.min(width * 0.836, 1310 * k) - (portrait ? 16 : 58) * k
+  ctx.save()
+  ctx.font = '700 ' + size + 'px ' + family()
+  const panelWidth =
+    Math.max(0, ...lines.map((line) => Math.min(maxWidth, ctx.measureText(line).width))) + size * 0.8
+  ctx.restore()
+  const up = (lines.length - 1) * rowHeight + size * 0.81
+  const down = size * 0.71
+  const px = clamp(width * (x ?? 0.5), panelWidth / 2, width - panelWidth / 2)
+  const py = clamp(height * (y ?? (portrait ? 0.804 : 0.845)), up, height - down)
+  return {
+    lines,
+    size,
+    rowHeight,
+    maxWidth,
+    x: px,
+    y: py,
+    left: px - panelWidth / 2,
+    top: py - up,
+    width: panelWidth,
+    height: up + down,
+  }
+}
+
 export function drawTitles(c, t, width, height, edit, state = titleState(edit, t), onText) {
   const { cue, scene: m } = state
   if (!cue && !m) return
@@ -47,8 +79,7 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
     portrait = H > W * 1.18
   const span = Math.min(W * 0.836, 1310),
     left = cx - span / 2,
-    right = cx + span / 2,
-    low = H * (portrait ? 0.804 : 0.845)
+    right = cx + span / 2
   const framePad = portrait ? 75 : 88
   c.save()
   c.scale(k, k)
@@ -543,17 +574,15 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
     const text = cue.text
     const key =
       m?.cue === cue.id && m.highlight && text.includes(m.highlight) ? m.highlight : keyPhrase(text)
-    const phrase = splitTitle(text, portrait ? 15 : 24, true)
-    const rowHeight = portrait ? 77 : 65
-    const size = portrait ? 59 : 52
-    const y0 = low - (phrase.length - 1) * rowHeight
+    const { lines: phrase, rowHeight, size, maxWidth, x, y } = captionLayout(c, text, W, H, cue.x, cue.y)
+    const y0 = y - (phrase.length - 1) * rowHeight
     const enter = ease(t, cue.start, cue.start + 0.092)
     c.save()
     c.globalAlpha *= 0.63 + 0.37 * enter
     phrase.forEach((line, i) => {
-      caption(line, key, cx, y0 + rowHeight * i, {
+      caption(line, key, x, y0 + rowHeight * i, {
         size,
-        width: span - (portrait ? 16 : 58),
+        width: maxWidth,
         accent: studio ? yellow : '#ffe79a',
         progress: enter,
         stroke: 1.7,

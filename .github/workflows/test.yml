@@ -21,4 +21,35 @@ jobs:
       - run: npm ci --no-fund
       - run: node bin/cocut.js doctor
       - run: npm test
+      - run: npm run test:lab
+        if: runner.os == 'macOS'
       - run: npm pack --dry-run
+
+  # Publish only this tagged build, after the cross-platform matrix passes.
+  release-0160:
+    needs: verify
+    if: github.event_name == 'push' && github.repository == 'KAiLun-PAN/Cocut' && github.ref == 'refs/tags/v0.16.0' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - name: Publish CoCut 0.16.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create v0.16.0 --verify-tag --title 'CoCut 0.16.0 · 单帧引用与多轨剪辑' --notes-file - <<'NOTES'
+          ## 一句话安装
+
+          > 请按 https://github.com/KAiLun-PAN/Cocut/blob/v0.16.0/INSTALL.md#cocut-lab 安装或更新 CoCut Lab，在当前对话打开剪辑台，保留已有工程，首次使用就加载内置样片。
+
+          ## 在「山色初晓」中试剪
+
+          - 点预览或按 F 引用当前帧。用左右方向键逐帧查看，按 F 替换，点缩略图跳回。引用包含时间码、帧号和各轨源点，支持图片上下文的客户端还能收到画面。
+          - 双指在时间线上捏合，围绕指针所在时间点缩放 1–32 倍。拖片段两端裁剪，拖中间调整位置，选字幕改字或同步全片位置。
+          - 多光标按时间从左向右搭建，后续编辑只标记有改动的范围。协作回放根据工程记录编排，实时任务来自 Agent 上报。
+          - 手动编辑逐步撤销，AI 一次提交作为一步。修改前核验当前版本。
+
+          CoCut Lab 插件版本为 0.7.1。普通浏览器可以查看、复制选区，原生引用需在支持的桌面插件面板中使用。[操作说明](https://github.com/KAiLun-PAN/Cocut/blob/v0.16.0/lab/README.md)
+          NOTES

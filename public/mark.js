@@ -1,4 +1,4 @@
-// Northwest cursor. Only the wordmark and app icon rotate it to point right.
+// Northwest cursor. The right-facing brand dart has its own geometry.
 // (0, 0) is the click point. The 11.6-unit concave arc is tangent to both
 // wing tips. Keep the small outer corners and the two straight edges intact.
 export const markPath =
