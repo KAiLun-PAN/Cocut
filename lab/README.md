@@ -39,7 +39,7 @@ AI 可以用自己的工具完成剪辑、动效或混音。Lab 把可预览的�
 
 ## 引用和修改 Studio 工程
 
-CoCut Lab 0.9.1 默认打开绑定的 Studio 已保存版本。安装包将本机状态保存在 `~/.cocut/lab-desktop/state`，源码版使用仓库的 `runs`。可用环境变量 `COCUT_LAB_HOME` 指定状态目录。
+CoCut Lab 0.9.2 默认打开绑定的 Studio 已保存版本。安装包将本机状态保存在 `~/.cocut/lab-desktop/state`，源码版使用仓库的 `runs`。可用环境变量 `COCUT_LAB_HOME` 指定状态目录。
 
 Studio 按 project.json 指定的版本读取 vN/edit.json 和 options.json，依照播放头位置叠加原片、图层、图文和字幕，并混合人声、音轨和配乐。浏览器按需读取素材。桌面插件或不兼容的格式首次打开时会准备预览文件，未变的素材跨版本复用。音效点标记触发帧，不表示声音长度。拖选引用带工程 ID、版本、帧率、时间段、轨道和对象信息。跨剪点字幕和图文会逐个列出源片区间。用 cocut_lab_selection 携带 project 和 selectionId 读取完整选区。更换工程版本或选区会使先前编号失效，最近一次选区可回读 15 分钟。选区和预览缓存写入状态目录的 studio/，不改动 Studio 源文件。
 

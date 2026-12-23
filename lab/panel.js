@@ -10,8 +10,8 @@ import { spawn } from 'node:child_process'
 import { setTimeout as wait } from 'node:timers/promises'
 import { request, root } from './bridge.js'
 
-const uri = 'ui://cocut-lab/panel-091.html'
-export const resultUri = 'ui://cocut-lab/result-091.html'
+const uri = 'ui://cocut-lab/panel-092.html'
+export const resultUri = 'ui://cocut-lab/result-092.html'
 const mimeType = 'text/html;profile=mcp-app'
 const here = import.meta.dirname
 
@@ -139,10 +139,7 @@ export function registerLabPanel(mcp) {
         {
           uri: url.href,
           mimeType,
-          text: await appHtml(
-            undefined,
-            url.href === resultUri || url.href === 'ui://cocut-lab/result-090.html' ? 'launch' : null
-          ),
+          text: await appHtml(undefined, url.href.startsWith('ui://cocut-lab/result-') ? 'launch' : null),
           _meta: {
             ui: { csp: { resourceDomains: ['blob:'] } },
             'openai/ui': { availableDisplayModes: ['fullscreen'], preferredDisplayMode: 'fullscreen' },
@@ -158,7 +155,7 @@ export function registerLabPanel(mcp) {
     new ResourceTemplate('ui://cocut-lab/result-{version}.html', { list: undefined }),
     { mimeType },
     async (url, { version }) => {
-      if (version !== '090') throw Error('请刷新插件列表')
+      if (!/^09[01]$/.test(version)) throw Error('请刷新插件列表')
       return view(url)
     }
   )
@@ -168,7 +165,7 @@ export function registerLabPanel(mcp) {
     new ResourceTemplate('ui://cocut-lab/panel-{version}.html', { list: undefined }),
     { mimeType },
     async (url, { version }) => {
-      if (!/^(?:05[0-9]|06[0-9]|070|071|080|090)$/.test(version)) throw Error('请刷新插件列表')
+      if (!/^(?:05[0-9]|06[0-9]|070|071|080|09[01])$/.test(version)) throw Error('请刷新插件列表')
       return view(url)
     }
   )

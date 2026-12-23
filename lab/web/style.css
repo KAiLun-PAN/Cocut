@@ -8,6 +8,7 @@
   --hi: #fff;
   --on-hi: #000;
   --hi-hover: #ededed;
+  --hover: rgb(255 255 255 / 10%);
   --side: clamp(207px, 21vw, 304px);
   --name: 138px;
   --base-lane: clamp(32px, 4.4vh, 48px);
@@ -66,7 +67,7 @@ button {
   transition: background 0.12s;
 }
 button:hover {
-  background: #ffffff10;
+  background: var(--hover);
   color: white;
 }
 button:disabled {
@@ -166,19 +167,14 @@ header {
   font-weight: 650;
   padding-inline: 14px;
 }
-button:is(.primary, .soft, .on, [aria-pressed='true']),
-#import,
-#download,
-#annotate,
-#exitPreview,
+button:is(.primary, .on, [aria-pressed='true']):not(:where(#crew)),
 #sourceTrim button[aria-pressed='true'],
 #pickFrame[aria-pressed='true'],
-.laneName button.on,
-#crew.running {
+.laneName button.on {
   background: var(--hi);
   color: var(--on-hi);
 }
-button:is(.primary, .soft, .on, [aria-pressed='true']):hover {
+button:is(.primary, .on, [aria-pressed='true']):not(:where(#crew)):hover {
   background: var(--hi-hover);
   color: var(--on-hi);
 }
@@ -279,7 +275,8 @@ aside {
   background: #282633db;
 }
 .cover button:hover {
-  background: #7955d1;
+  background: #28282be6;
+  box-shadow: inset 0 0 0 20px var(--hover);
 }
 .asset label,
 .asset em,
@@ -606,7 +603,7 @@ button.rangeTime:hover {
   color: var(--hi);
   text-decoration: underline;
   text-underline-offset: 3px;
-  background: transparent;
+  background: var(--hover);
 }
 .meta {
   color: #abaeba;
@@ -1143,6 +1140,8 @@ dialog .actions {
   padding-inline: 7px;
 }
 #crew.running {
+  background: var(--hover);
+  color: var(--hi);
   opacity: 1;
 }
 #crew i {
@@ -1168,9 +1167,7 @@ dialog .actions {
   stroke: #202023;
   stroke-width: 1.5px;
 }
-#crew.running svg + svg {
-  stroke: var(--hi);
-}
+
 .agentHand.result > :is(svg, span, i) {
   display: none;
 }

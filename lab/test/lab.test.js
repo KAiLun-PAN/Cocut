@@ -264,7 +264,11 @@ test('MCP App 线程入口、无嵌套页面、真实选区和过期引用', asy
     contents: [app],
   } = await client.readResource({ uri: entry._meta.ui.resourceUri })
   assert.match(app.text, /ui\/update-model-context/)
-  for (const old of ['ui://cocut-lab/panel-070.html', 'ui://cocut-lab/panel-090.html']) {
+  for (const old of [
+    'ui://cocut-lab/panel-070.html',
+    'ui://cocut-lab/panel-090.html',
+    'ui://cocut-lab/panel-091.html',
+  ]) {
     assert.deepEqual((await client.readResource({ uri: old })).contents[0], { ...app, uri: old })
   }
   await assert.rejects(client.readResource({ uri: 'ui://cocut-lab/panel-unknown.html' }))

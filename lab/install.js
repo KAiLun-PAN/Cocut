@@ -38,7 +38,7 @@ const { setup } = await import('./setup.js')
 const project = await setup(process.argv.slice(2))
 console.log('CoCut Lab', project.created ? '已创建示例' : '已连接', project.project, 'v' + project.version)
 for (const d of [plugin, catalog]) await mkdir(d, { recursive: true })
-const version = '0.9.1'
+const version = '0.9.2'
 const launcher = join(directory, 'launcher.mjs')
 const skill = 'cocut-video-result'
 const skills = join(plugin, 'skills', skill)

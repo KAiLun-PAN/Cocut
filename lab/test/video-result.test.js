@@ -120,8 +120,9 @@ test('视频结果链接按工程开面板，静音和有声成片独立，回�
   assert.equal(uri, open._meta.ui.resourceUri)
   const html = (await c.readResource({ uri })).contents[0]
   assert.equal(html._meta['openai/ui'].preferredDisplayMode, 'fullscreen')
-  const oldUri = 'ui://cocut-lab/result-090.html'
-  assert.deepEqual((await c.readResource({ uri: oldUri })).contents[0], { ...html, uri: oldUri })
+  for (const oldUri of ['ui://cocut-lab/result-090.html', 'ui://cocut-lab/result-091.html']) {
+    assert.deepEqual((await c.readResource({ uri: oldUri })).contents[0], { ...html, uri: oldUri })
+  }
   await assert.rejects(c.readResource({ uri: 'ui://cocut-lab/result-unknown.html' }))
   assert.match(html.text, /crewOverlay/)
   assert.match(html.text, /'video\/' \+ videoProject/)

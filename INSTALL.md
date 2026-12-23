@@ -41,7 +41,7 @@
 
 把下面这句话发给能运行本机命令的 Agent。请先把当前工作目录切到准备用来剪片的项目。
 
-> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.17.1/INSTALL.md 给这个 Agent 安装可剪，只接当前项目。支持时打开当前对话的可剪面板，用自带样片验证框选片段和画面截图。
+> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.17.2/INSTALL.md 给这个 Agent 安装可剪，只接当前项目。支持时打开当前对话的可剪面板，用自带样片验证框选片段和画面截图。
 
 ## 安装流程
 
@@ -50,8 +50,8 @@
 3. 在当前项目中选择一行注册命令。只有在用户要求自动跟随时才加 `--follow-workspace .`。它写入项目级的提交钩子。由用户在客户端审核信任。不要替用户信任、发送对话或打开额外权限。
 
 ```sh
-dir="$HOME/.cocut/versions/v0.17.1"
-npm install --prefix "$dir" --no-save --no-package-lock --no-audit --no-fund github:KAiLun-PAN/Cocut#v0.17.1
+dir="$HOME/.cocut/versions/v0.17.2"
+npm install --prefix "$dir" --no-save --no-package-lock --no-audit --no-fund github:KAiLun-PAN/Cocut#v0.17.2
 cli="$dir/node_modules/@kailun-pan/cocut/bin/cocut.js"
 node "$cli" doctor
 ```
@@ -89,6 +89,6 @@ node "$cli" doctor
 
 ## English
 
-> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.17.1/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify a group of clips and a cropped frame with the bundled sample.
+> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.17.2/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify a group of clips and a cropped frame with the bundled sample.
 
 Use the stable installation above, then choose the row for the active client. Omit `--follow-workspace .` unless the user wants a project submit hook. Preserve existing registrations and leave host trust decisions to the user. Reconnect, list the tools and open `swarm_studio`, or use `swarm_open` with `demo` and `multitrack` both true. Confirm two selected sample clips through `swarm_selection` before claiming live integration. See the [MCP guide](docs/mcp.md) for scope and client differences.
