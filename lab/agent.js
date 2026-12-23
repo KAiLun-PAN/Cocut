@@ -4,14 +4,18 @@ import { readFileSync, copyFileSync } from 'node:fs'
 import { basename, join, extname } from 'node:path'
 const [command = 'selection', path, type, source] = process.argv.slice(2)
 import { request, root } from './bridge.js'
-if (command === 'studio-progress') {
+if (command === 'studio-export') {
+  const { startExport } = await import('./export.js')
+  console.log(JSON.stringify(await startExport(JSON.parse(readFileSync(0, 'utf8')))))
+} else if (command === 'studio-progress') {
   const { reportActivity } = await import('./activity.js')
   console.log(JSON.stringify(await reportActivity(JSON.parse(readFileSync(0, 'utf8')))))
 } else if (['studio-edit', 'studio-undo', 'studio-redo', 'studio-status'].includes(command)) {
-  const { commitStudio, studioStatus } = await import('./writeback.js')
+  const { studioProgress } = await import('./export.js')
+  const { commitStudio } = await import('./writeback.js')
   const data =
     command === 'studio-status'
-      ? await studioStatus(path)
+      ? await studioProgress(path)
       : await commitStudio(JSON.parse(readFileSync(0, 'utf8')), command.slice(7))
   console.log(JSON.stringify(data, null, 2))
 } else if (command === 'studio-selection' || command === 'studio-state') {

@@ -69,3 +69,41 @@ test('成片拒绝越界帧、非整数及缺失的成片素材', async () => {
     await assert.rejects(still(ctx, frame), /超出时间线/)
   await assert.rejects(still(ctx, 0), /成片不可用/)
 })
+
+test('未导出的修改按最新入点、字幕和图文取帧，不读取上一版成片', async (t) => {
+  const ctx = await fixture(t, '25/1', 8, 480, 270)
+  const { p, files } = ctx
+  const source = files.get(p.render)
+  files.set('original.mp4', source)
+  // Keep a stale entry deliberately. It is not the render for this revision.
+  p.render = undefined
+  p.version++
+  p.assets = [{ id: 'main', file: 'original.mp4', kind: 'video' }]
+  p.clips = [{ track: 'v1', asset: 'main', at: 0, from: 1, frames: 7 }]
+  p.frames = 7
+  p.edit = { rate: p.rate, captions: [], storyboard: { style: 'captions', scenes: [] } }
+  const pixels = async () => {
+    const { src } = await still(ctx, 3)
+    const canvas = createCanvas(p.width, p.height).getContext('2d')
+    canvas.drawImage(await loadImage(src), 0, 0)
+    return canvas.getImageData(0, 0, p.width, p.height).data
+  }
+  const base = await pixels()
+  assert.ok(base[1] > 240 && base[0] < 15)
+  p.edit.captions.push({ id: 1, text: 'LATEST', start: 0, end: 1 })
+  const titled = await pixels()
+  const changed = (a, b, top, bottom) => {
+    let count = 0
+    for (let i = top * p.width * 4; i < bottom * p.width * 4; i += 4)
+      if (Math.abs(a[i + 1] - b[i + 1]) > 60) count++
+    return count
+  }
+  assert.ok(changed(titled, base, 210, 260) > 100)
+  ctx.edit = { ...p.edit, captions: [{ ...p.edit.captions[0], y: 0.5 }] }
+  const moved = await pixels()
+  assert.equal(changed(moved, base, 210, 260), 0)
+  assert.ok(changed(moved, base, 110, 160) > 100)
+  ctx.edit.storyboard.scenes.push({ kind: 'label', title: 'TITLE', lines: [], start: 0, end: 1 })
+  const scene = await pixels()
+  assert.ok(changed(scene, moved, 0, p.height) > 100)
+})

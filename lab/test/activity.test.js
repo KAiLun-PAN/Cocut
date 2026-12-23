@@ -573,3 +573,17 @@ test('每次取片都有真实素材来源，落下后下一段可以在同轨�
   assert.equal(new Set(busy.map((h) => h.id)).size, 4)
   assert.equal(new Set(busy.map((h) => h.tone)).size, 1)
 })
+
+test('独立成片只导入一次，落轨后结束短回放', () => {
+  const p = {
+    videoResult: { file: 'a.mp4' },
+    frames: 24,
+    assets: [{ id: 'a', frames: 24 }],
+    clips: [{ id: 's0', track: 'v1', asset: 'a', at: 0, from: 0, frames: 24 }],
+  }
+  const plan = assemblyPlan(p, [{ clip: 's0', actor: '剪辑' }], paths)
+  assert.equal(plan.assets.length, 1)
+  assert.equal(plan.clips.length, 1)
+  assert.ok(plan.assets[0].delay < plan.clips[0].lift && plan.clips[0].delay < plan.end && plan.end < 4000)
+  assert.equal(plan.clips[0].event.actor, '剪辑')
+})

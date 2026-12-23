@@ -10,13 +10,13 @@ The sample replay reconstructs 45 recorded editing operations in 15.75 seconds. 
 
 Click the preview or press **F** to reference one frame with its timecode. Pinch to zoom the timeline, drag clip edges to trim, or position a caption across the whole video. The desktop plugin can attach the frame in hosts with image support. A clean installation creates an editable five-track sample.
 
-> Install or update CoCut Lab using https://github.com/KAiLun-PAN/Cocut/blob/v0.16.0/INSTALL.md#cocut-lab and open it in this chat. Keep my existing project, or use the bundled sample on first launch.
+> Install or update the latest CoCut Lab using https://github.com/KAiLun-PAN/Cocut/blob/main/INSTALL.md#cocut-lab, preserve existing projects, enable auto-updates and video handoffs, then open the editor.
 
 ## Ask your agent to install classic CoCut
 
 Open a dedicated media project in your agent and paste this request.
 
-> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.16.0/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify a group of clips and a cropped frame with the bundled sample.
+> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.17.0/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify a group of clips and a cropped frame with the bundled sample.
 
 [Install and remove](INSTALL.md) · [Watch a 15-second edit across four selections](https://github.com/KAiLun-PAN/Cocut/releases/download/v0.13.0/Cocut-0.13.0-selection.mp4)
 

@@ -25,31 +25,53 @@ jobs:
         if: runner.os == 'macOS'
       - run: npm pack --dry-run
 
-  # Publish only this tagged build, after the cross-platform matrix passes.
-  release-0160:
+  release:
     needs: verify
-    if: github.event_name == 'push' && github.repository == 'KAiLun-PAN/Cocut' && github.ref == 'refs/tags/v0.16.0' && github.event.created
+    if: github.event_name == 'push' && github.repository == 'KAiLun-PAN/Cocut' && startsWith(github.ref, 'refs/tags/v') && github.event.created
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - name: Publish CoCut 0.16.0
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Pack and verify CoCut Lab
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$tag" = "v$(node -p "require('./package.json').version")"
+          archive="cocut-lab-$tag.tgz"
+          mv "$(npm pack --ignore-scripts --silent)" "$archive"
+          tar -tzf "$archive" > files.txt
+          for file in lab/launcher.mjs lab/install.js lab/mcp.js lab/hooks/video-result.cjs lab/video-result.js lab/web/region.js skills/cocut-video-result/SKILL.md; do
+            grep -Fx "package/$file" files.txt
+          done
+          sha256sum "$archive" > "$archive.sha256"
+          cp lab/launcher.mjs install-cocut.mjs
+      - name: Publish verified release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create v0.16.0 --verify-tag --title 'CoCut 0.16.0 · 单帧引用与多轨剪辑' --notes-file - <<'NOTES'
-          ## 一句话安装
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          gh release create "$tag" --verify-tag --title "CoCut $tag" \
+            "cocut-lab-$tag.tgz" "cocut-lab-$tag.tgz.sha256" install-cocut.mjs --notes-file - <<'NOTES'
+          ## 安装或升级 CoCut Lab
 
-          > 请按 https://github.com/KAiLun-PAN/Cocut/blob/v0.16.0/INSTALL.md#cocut-lab 安装或更新 CoCut Lab，在当前对话打开剪辑台，保留已有工程，首次使用就加载内置样片。
+          > 请按 https://github.com/KAiLun-PAN/Cocut/blob/main/INSTALL.md#cocut-lab 安装或升级最新版 CoCut Lab，保留已有工程，启用自动更新和视频结果入口，打开剪辑台。
 
-          ## 在「山色初晓」中试剪
+          旧版用户先运行一次安装。后续启动本地 MCP 时自动检查稳定版，在下一次启动时使用已验证的新版本。已有工程、素材和历史保留在本机。请在 Codex 的设置中审阅视频结果 Hooks。
 
-          - 点预览或按 F 引用当前帧。用左右方向键逐帧查看，按 F 替换，点缩略图跳回。引用包含时间码、帧号和各轨源点，支持图片上下文的客户端还能收到画面。
-          - 双指在时间线上捏合，围绕指针所在时间点缩放 1–32 倍。拖片段两端裁剪，拖中间调整位置，选字幕改字或同步全片位置。
-          - 多光标按时间从左向右搭建，后续编辑只标记有改动的范围。协作回放根据工程记录编排，实时任务来自 Agent 上报。
-          - 手动编辑逐步撤销，AI 一次提交作为一步。修改前核验当前版本。
+          - 在视频结果旁打开独立多轨工程，显示协作回放。可关联 Blender 渲染源和帧区间。
+          - 单击预览引用整帧，拖框引用局部截图、时间码和坐标。
+          - 拖入素材选段，调整轨道顺序和时间线高度。编辑时实时预览，导出时再完整渲染。
 
-          CoCut Lab 插件版本为 0.7.1。普通浏览器可以查看、复制选区，原生引用需在支持的桌面插件面板中使用。[操作说明](https://github.com/KAiLun-PAN/Cocut/blob/v0.16.0/lab/README.md)
+          [安装说明](https://github.com/KAiLun-PAN/Cocut/blob/main/INSTALL.md#cocut-lab) · [剪辑台使用说明](https://github.com/KAiLun-PAN/Cocut/blob/main/lab/README.md)
           NOTES

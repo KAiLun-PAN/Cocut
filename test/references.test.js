@@ -150,11 +150,12 @@ test(
       'ui://cocut/studio-0.12.0.html',
       'ui://cocut/studio-0.15.0.html',
       'ui://cocut/studio-0.15.1.html',
+      'ui://cocut/studio-0.16.0.html',
     ]) {
       const cached = (await client.readResource({ uri: oldUri })).contents[0]
       assert.deepEqual(cached, { ...ui, uri: oldUri })
     }
-    await assert.rejects(client.readResource({ uri: 'ui://cocut/studio-0.17.0.html' }))
+    await assert.rejects(client.readResource({ uri: 'ui://cocut/studio-999.0.0.html' }))
     await assert.rejects(client.readResource({ uri: 'ui://cocut/studio-unknown.html' }))
     const listedApps = (await client.listResources()).resources.filter((r) => r.uri.startsWith('ui://'))
     assert.deepEqual(

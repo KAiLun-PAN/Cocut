@@ -157,3 +157,96 @@ export function timelineZoom({ timeline, scroll, slider, redraw, ready }) {
       if (touches.delete(e.pointerId)) pinch = null
     })
 }
+
+// The split belongs to this workspace, not to a revision of the film.
+// Preserve the chosen fraction as the host opens or closes its composer.
+export function timelineHeight(handle, redraw) {
+  const key = 'cocut.timelineHeight'
+  const body = document.body
+  const timeline = handle.parentElement
+  const height = () => timeline.getBoundingClientRect().height
+  let share, drag
+  try {
+    const saved = Number(localStorage.getItem(key))
+    if (saved > 0 && saved < 1) share = saved
+  } catch {}
+  function bounds() {
+    const usable = body.clientHeight - body.querySelector('header').offsetHeight
+    const min = Math.max(80, Math.min(150, Math.floor(usable * 0.4)))
+    return { min, max: Math.max(min, usable - Math.max(132, Math.round(usable * 0.21))) }
+  }
+  function display() {
+    const { min, max } = bounds()
+    timeline.classList.toggle('customSplit', share != null)
+    if (share == null) body.style.removeProperty('--timeline-height')
+    else {
+      const size = Math.max(min, Math.min(max, Math.round(share * body.clientHeight)))
+      body.style.setProperty('--timeline-height', size + 'px')
+    }
+    const actual = Math.round(height())
+    handle.setAttribute('aria-valuemin', Math.min(min, actual))
+    handle.setAttribute('aria-valuemax', Math.max(max, actual))
+    handle.setAttribute('aria-valuenow', actual)
+    handle.setAttribute('aria-valuetext', actual + ' 像素')
+    redraw()
+  }
+  function remember() {
+    try {
+      if (share == null) localStorage.removeItem(key)
+      else localStorage.setItem(key, String(share))
+    } catch {}
+  }
+  function adjust(size) {
+    const { min, max } = bounds()
+    share = Math.max(min, Math.min(max, size)) / body.clientHeight
+    display()
+  }
+  function reset() {
+    share = undefined
+    display()
+    remember()
+  }
+  function finish(save) {
+    if (!drag) return
+    const { id, initial } = drag
+    drag = undefined
+    handle.classList.remove('resizing')
+    if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id)
+    if (save) remember()
+    else {
+      share = initial
+      display()
+    }
+  }
+  handle.onpointerdown = (e) => {
+    if (drag || e.button !== 0 || !e.isPrimary) return
+    drag = { id: e.pointerId, y: e.clientY, height: height(), initial: share }
+    handle.setPointerCapture(e.pointerId)
+    handle.classList.add('resizing')
+  }
+  handle.onpointermove = (e) => {
+    if (drag?.id === e.pointerId) adjust(drag.height + drag.y - e.clientY)
+  }
+  handle.onpointerup = (e) => {
+    if (e.pointerId === drag?.id) finish(true)
+  }
+  handle.onpointercancel = handle.onlostpointercapture = (e) => {
+    if (e.pointerId === drag?.id) finish(false)
+  }
+  window.addEventListener('blur', () => finish(false))
+  handle.ondblclick = reset
+  handle.onkeydown = (e) => {
+    const step = e.shiftKey ? 64 : 16
+    const { min, max } = bounds()
+    const sizes = { ArrowUp: height() + step, ArrowDown: height() - step, Home: min, End: max }
+    if (!Object.hasOwn(sizes, e.key) && e.key !== 'Enter' && !(drag && e.key === 'Escape')) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.key === 'Escape') return finish(false)
+    if (e.key === 'Enter') return reset()
+    adjust(sizes[e.key])
+    remember()
+  }
+  new ResizeObserver(display).observe(body)
+  display()
+}

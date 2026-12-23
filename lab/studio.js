@@ -1,22 +1,62 @@
 import { recordedPoints } from './recording.js'
-// A saved Studio edit and its matching render are the source of truth.
+// The saved edit is authoritative. A rendered movie is optional.
 // Project paths come exclusively from local configuration, never from the iframe.
-import { readFile, mkdir, stat, realpath, rename, writeFile } from 'node:fs/promises'
+import { readFile, mkdir, stat, lstat, realpath, rename, writeFile } from 'node:fs/promises'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { z } from 'zod'
 import { join, basename, dirname, resolve, relative, extname, isAbsolute } from 'node:path'
 import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { fps, selection, restoreSelection } from './web/core.js'
+import { registerSoundtracks } from './soundtrack.js'
+import { trackOrder } from '../lib/track-order.js'
 import { peaks } from './wave.js'
 
 // Versioned npm installs share user state. Source checkouts stay project-local.
 const installed = basename(resolve(import.meta.dirname, '../..')) === '@kailun-pan'
-const home = resolve(
+export const home = resolve(
   process.env.COCUT_LAB_HOME ||
     (installed ? join(homedir(), '.cocut', 'lab-desktop', 'state') : join(import.meta.dirname, '../runs'))
 )
 const config = join(home, 'studio-binding.json')
+// A pinned panel may be one of several open at once. Keep its project local
+// to this RPC, including nested calls to studio() during an edit or export.
+export const studioScope = new AsyncLocalStorage()
+export const blenderInput = z
+  .object({
+    path: z.string().min(1).max(4096),
+    fps: z.number().positive().max(1000).optional(),
+    frameStart: z.number().int().min(-1048574).max(1048574).optional(),
+    offsetSeconds: z.number().min(-86400).max(86400).optional(),
+    shot: z.string().trim().min(1).max(256).optional(),
+  })
+  .strict()
+const videoResultSchema = z.object({
+  schema: z.literal(1),
+  path: z.string().max(4096).refine(isAbsolute),
+  blender: blenderInput
+    .extend({
+      path: z
+        .string()
+        .max(4096)
+        .refine((v) => isAbsolute(v) && /\.blend$/i.test(v)),
+    })
+    .optional(),
+})
 const read = async (path) => JSON.parse(await readFile(path, 'utf8'))
+// Optional provenance is descriptive only. Never open the referenced files
+// or register their paths as playable media. A missing sidecar is normal.
+async function readVideoResult(dir) {
+  const file = join(dir, 'video-result.json')
+  try {
+    const info = await lstat(file)
+    if (!info.isFile() || info.size > 64 * 1024) return
+    return videoResultSchema.safeParse(await read(file)).data
+  } catch {
+    // A bad or unreadable mapping should not block playback of the saved cut.
+  }
+}
 export async function save(path, data) {
   await mkdir(dirname(path), { recursive: true })
   const tmp = path + '.' + randomUUID()
@@ -24,6 +64,7 @@ export async function save(path, data) {
   await rename(tmp, path)
 }
 export async function binding() {
+  if (studioScope.getStore()) return studioScope.getStore()
   if (process.env.COCUT_STUDIO_PROJECT) return resolve(process.env.COCUT_STUDIO_PROJECT)
   if (process.env.COCUT_LAB) return null
   try {
@@ -50,14 +91,16 @@ export async function studio(directory = undefined) {
   if (!Number.isSafeInteger(version) || version < 1) throw Error('请先保存工程')
   const folder = join(dir, 'v' + version)
   const editFile = join(folder, 'edit.json')
+  const videoResult = await readVideoResult(dir)
   const key = JSON.stringify([
     dir,
     version,
+    videoResult,
     (await stat(editFile)).mtimeMs,
     (await stat(join(dir, 'library.json'))).mtimeMs,
   ])
   if (cached?.key === key) return cached.value
-  const value = build(dir, id, project, folder, editFile)
+  const value = build(dir, id, project, folder, editFile, videoResult)
   cached = { key, value }
   try {
     return await value
@@ -66,17 +109,27 @@ export async function studio(directory = undefined) {
     throw e
   }
 }
-async function build(dir, id, project, folder, editFile) {
+async function build(dir, id, project, folder, editFile, videoResult) {
+  const draft = project.draft === true
+  const baseVersion = draft ? project.baseVersion : project.version
+  if (!Number.isSafeInteger(baseVersion) || baseVersion < 1 || baseVersion > project.version)
+    throw Error('工程基础版本无效')
+  const cache = join(process.env.COCUT_STUDIO_CACHE || join(home, 'studio'), id, 'v' + project.version)
   const [edit, analysis, library, verification] = await Promise.all([
     read(editFile),
     read(join(dir, 'analysis.json')),
     read(join(dir, 'library.json')),
-    read(join(folder, 'verification.json')),
+    draft ? null : read(join(folder, 'verification.json')),
   ])
   const { rate, frames, storyboard = {} } = edit
   const F = fps(rate),
     version = project.version,
-    video = verification.video
+    video = verification?.video ?? {
+      frames,
+      rate,
+      width: Math.ceil(analysis.meta.width / 2) * 2,
+      height: Math.ceil(analysis.meta.height / 2) * 2,
+    }
   if (video.frames !== frames || fps(video.rate) !== F) throw Error('工程和成片帧数或速率不匹配')
   const files = new Map(),
     assets = [],
@@ -100,7 +153,9 @@ async function build(dir, id, project, folder, editFile) {
   }
   const sourceRoot = dirname(dirname(dir))
   const original = join(sourceRoot, basename(project.path))
-  if ((await stat(original)).size !== project.size) throw Error('原片和工程记录不一致')
+  const info = await stat(original)
+  if (info.size !== project.size || (project.mtime != null && project.mtime !== info.mtimeMs))
+    throw Error('原片和工程记录不一致')
   assets.push({
     id: 'main',
     kind: 'video',
@@ -113,7 +168,9 @@ async function build(dir, id, project, folder, editFile) {
     poster: await thumbnail(0),
     revision: 1,
   })
-  const render = await media('cut-v' + version + '.mp4', join(folder, 'cut.mp4'), 'video')
+  const render = draft
+    ? undefined
+    : await media('cut-v' + version + '.mp4', join(folder, 'cut.mp4'), 'video')
   for (const [index, s] of edit.spans.entries()) {
     const take = analysis.reel?.shots?.find((t) => s.from >= t.pos && s.to <= t.pos + t.count)
     clips.push({
@@ -174,44 +231,85 @@ async function build(dir, id, project, folder, editFile) {
       gain: c.gain,
       metadata: { index, trigger: true },
     })
+  async function binAsset(item, rev) {
+    const m = rev === item?.revision ? item : item?.revisions?.find((r) => r.revision === rev)
+    if (!m || !/^[-a-f0-9]{36}$/i.test(item.id) || !Number.isSafeInteger(rev))
+      throw Error('缺少图层素材版本')
+    const id = item.id + '-v' + rev
+    const prior = assets.find((a) => a.id === id)
+    if (prior) return prior
+    const folder = join(dir, 'media', item.id)
+    const type = m.kind === 'audio' ? 'audio' : item.code ? 'motion' : m.kind
+    const ext = extname(m.path)
+    const file = await media(id + ext, join(folder, 'v' + rev + ext), m.kind)
+    const entry = {
+      id,
+      studioId: item.id,
+      revision: rev,
+      name: item.name,
+      kind: m.kind,
+      type,
+      frames: m.kind === 'image' ? null : Math.round(m.duration * F),
+      file,
+      audio: m.audio,
+      code: item.code && basename(item.code),
+      ...(item.insertSource ? { insertSource: item.insertSource } : {}),
+      poster: m.thumb
+        ? await media(id + '.thumb.jpg', join(folder, 'v' + rev + '.thumb.jpg'), 'image')
+        : undefined,
+    }
+    assets.push(entry)
+    return entry
+  }
   for (const c of edit.layers || []) {
     const item = library.items.find((m) => m.id === c.asset)
-    const rev = c.revision ?? item?.revision
-    const m = rev === item?.revision ? item : item?.revisions?.find((r) => r.revision === rev)
-    if (!m || !/^[-a-f0-9]{36}$/i.test(c.asset) || !Number.isSafeInteger(rev))
-      throw Error('缺少图层素材版本')
-    const asset = c.asset + '-v' + rev
-    const folder = join(dir, 'media', c.asset)
-    const type = m.kind === 'audio' ? 'audio' : item.code ? 'motion' : m.kind
-    if (!assets.some((a) => a.id === asset)) {
-      const ext = extname(m.path)
-      const file = await media(asset + ext, join(folder, 'v' + rev + ext), m.kind)
-      assets.push({
-        id: asset,
-        studioId: c.asset,
-        revision: rev,
-        name: item.name,
-        kind: m.kind,
-        type,
-        frames: Math.round(m.duration * F),
-        file,
-        audio: m.audio,
-        code: item.code && basename(item.code),
-        poster: m.thumb
-          ? await media(asset + '.thumb.jpg', join(folder, 'v' + rev + '.thumb.jpg'), 'image')
-          : undefined,
-      })
-    }
-    clips.push({ ...c, type, name: item.name, asset })
+    const entry = await binAsset(item, c.revision ?? item?.revision)
+    const type = c.track.startsWith('a') ? 'audio' : entry.type
+    clips.push({ ...c, type, name: entry.name, asset: entry.id })
   }
-  if (storyboard.music && storyboard.music !== 'off') {
+  // Deleting the last placement shouldn't remove its source from the bin.
+  // Unplaced items can still be processing or offline. They are optional.
+  for (const item of library.items) {
+    if (item.status !== 'ready' || !item.path || item.insertSource) continue
+    try {
+      await binAsset(item, item.revision)
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e
+    }
+  }
+  const music = storyboard.music && storyboard.music !== 'off'
+  const base = join(dir, 'v' + baseVersion)
+  const baseEdit = draft
+    ? await read(join(base, 'edit.json')).catch((e) => {
+        if (e.code !== 'ENOENT') throw e
+      })
+    : edit
+  const { soundtrack, soundtracks } = await registerSoundtracks({
+    files,
+    cache,
+    edit,
+    baseEdit,
+    reuse: (name) => media(name, join(base, 'score.wav'), 'audio'),
+    onReady(name, src) {
+      const asset = assets.find((a) => a.id === 'score' && a.file === name)
+      if (asset?.waveUnavailable) {
+        peaks(src)
+          .then((wave) => {
+            asset.wave = wave
+            delete asset.waveUnavailable
+          })
+          .catch(() => {})
+      }
+    },
+  })
+  if (music) {
     assets.push({
       id: 'score',
       kind: 'audio',
       type: 'audio',
       name: '配乐 · ' + storyboard.music,
       frames,
-      file: await media('score-v' + version + '.wav', join(folder, 'score.wav'), 'audio'),
+      file: soundtrack,
     })
     clips.push({
       id: 'score',
@@ -225,7 +323,16 @@ async function build(dir, id, project, folder, editFile) {
     })
   }
   for (const a of assets) {
-    if (a.kind !== 'audio' && !(a.id === 'main' && a.audio)) continue
+    if (
+      a.kind !== 'audio' &&
+      !(a.audio && (a.id === 'main' || clips.some((c) => c.type === 'audio' && c.asset === a.id)))
+    )
+      continue
+    if (a.insertSource === 'main' && assets[0].wave) {
+      a.wave = assets[0].wave
+      a.audioOffset = assets[0].audioOffset
+      continue
+    }
     // A missing preview envelope must never prevent opening a saved edit.
     try {
       a.wave = await peaks(files.get(a.file).src)
@@ -241,19 +348,7 @@ async function build(dir, id, project, folder, editFile) {
     score: '配乐',
     sfx: '音效点',
   }
-  for (const lane of [
-    'title',
-    'sub',
-    'v3',
-    'v2',
-    'v1',
-    'a2',
-    'a3',
-    'score',
-    'camera',
-    'sfx',
-    ...clips.map((c) => c.track),
-  ]) {
+  for (const lane of new Set([...trackOrder(edit.trackOrder), ...clips.map((c) => c.track)])) {
     const c = clips.find((c) => c.track === lane)
     if (c)
       track(
@@ -278,6 +373,11 @@ async function build(dir, id, project, folder, editFile) {
     version,
     revision: version,
     studio: true,
+    draft,
+    baseVersion,
+    edit,
+    soundtrack,
+    soundtracks,
     captionStyle: storyboard.style,
     render,
     name: project.name,
@@ -289,20 +389,38 @@ async function build(dir, id, project, folder, editFile) {
     clips,
     assets,
   }
+  if (videoResult) {
+    p.videoResult = { file: basename(videoResult.path) }
+    const b = videoResult.blender
+    if (b) {
+      p.videoResult.blender = {
+        file: basename(b.path),
+        frameStart: b.frameStart ?? 1,
+        fps: b.fps ?? F,
+        offsetSeconds: b.offsetSeconds ?? 0,
+        ...(b.shot ? { shot: b.shot } : {}),
+      }
+    }
+  }
   const replay = await recordedPoints(dir, p)
-  const cache = join(process.env.COCUT_STUDIO_CACHE || join(home, 'studio'), id, 'v' + version)
+
   return {
     p,
     dir,
+    edit,
+    analysis,
+    library,
+    project,
+    videoResult,
     files,
     cache,
     state: { p, replay, pending: [], events: [], undo: false, redo: false, exporting: false },
   }
 }
-export async function studioFocus({ project, revision, picks, frame }) {
+export async function studioFocus({ project, revision, picks, frame, region }) {
   const { p, cache } = await studio()
   if (p.id !== project || p.version !== revision) throw Error('工程已变化，请重新选择')
-  const s = selection(p, picks, frame)
+  const s = selection(p, picks, frame, region)
   if (s.items.length > 128) throw Error('单次最多引用 128 个片段')
   const result = { ...s, updated: Date.now(), selectionId: randomUUID() }
   await save(join(cache, 'selection.json'), result)

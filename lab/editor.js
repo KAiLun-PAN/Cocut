@@ -1,4 +1,5 @@
-import { studioStatus, commitStudio, submitManual } from './writeback.js'
+import { startExport, studioProgress } from './export.js'
+import { commitStudio, submitManual } from './writeback.js'
 import { studio, binding, studioFocus, studioSelection } from './studio.js'
 import { ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -12,6 +13,7 @@ import { createNative } from './native.js'
 import { still } from './still.js'
 import { cleanFrame } from './clean-frame.js'
 import { preview } from './preview.js'
+import { inVideoProject } from './video-result.js'
 
 export async function appHtml(createTransport = createNative, boundId = null) {
   const web = (name) => readFile(join(import.meta.dirname, 'web', name), 'utf8')
@@ -37,9 +39,11 @@ export async function appHtml(createTransport = createNative, boundId = null) {
         'core.js',
         'paint.js',
         'references.js',
+        'region.js',
         'crew.js',
         'caption.js',
         'zoom.js',
+        'player.js',
         'app.js',
       ].map(web)
     )
@@ -56,9 +60,9 @@ export async function appHtml(createTransport = createNative, boundId = null) {
     'const motionPaths=' +
     (await web('../../public/motion.json')) +
     ';\n' +
-    'const {captionLayout,drawTitles}=(()=>{' +
+    'const {captionLayout,drawTitles,titleState}=(()=>{' +
     graphics +
-    '\nreturn {captionLayout,drawTitles}})();\n' +
+    '\nreturn {captionLayout,drawTitles,titleState}})();\n' +
     js +
     '\n})()'
   return html
@@ -133,20 +137,23 @@ export function registerEditor(mcp, ensureLab, boundId = null) {
     if (name === 'selection') return resource(url, await request('selection'))
     throw Error('未找到资源')
   })
-  mcp.registerResource(
-    'Studio clean frame',
-    template('studio/frame/{stamp}/{frame}'),
-    json,
-    async (url, { stamp, frame }) => {
-      const ctx = await studio()
-      if (stamp !== ctx.p.id + '-v' + ctx.p.version) throw Error('请刷新工程')
-      return resource(url, await cleanFrame(ctx, Number(frame)))
-    }
-  )
-  mcp.registerResource(
+  // One editor implementation for the default Studio and each independent
+  // video tab. The Studio file viewer can only access its original binding.
+  function studioResource(name, path, handler) {
+    mcp.registerResource(name, template(path), json, handler)
+    if (!boundId)
+      mcp.registerResource('Video ' + name, template('video/{project}/' + path), json, (url, params) =>
+        inVideoProject(params.project, () => handler(url, params), true)
+      )
+  }
+  studioResource('Studio clean frame', 'studio/frame/{stamp}/{frame}', async (url, { stamp, frame }) => {
+    const ctx = await studio()
+    if (stamp !== ctx.p.id + '-v' + ctx.p.version) throw Error('请刷新工程')
+    return resource(url, await cleanFrame(ctx, Number(frame)))
+  })
+  studioResource(
     'Studio composite still',
-    template('studio/still/{stamp}/{frame}'),
-    json,
+    'studio/still/{stamp}/{frame}',
     async (url, { stamp, frame }) => {
       const ctx = await studio()
       if (
@@ -158,15 +165,16 @@ export function registerEditor(mcp, ensureLab, boundId = null) {
       return resource(url, await still(ctx, Number(frame)))
     }
   )
-  mcp.registerResource('Studio timeline', template('studio/{name}'), json, async (url, { name }) => {
-    if (name === 'status') return resource(url, await studioStatus())
+  studioResource('Studio timeline', 'studio/{name}', async (url, { name, project }) => {
+    if (name === 'status') return resource(url, await studioProgress())
     if (name === 'selection') return resource(url, await studioSelection())
     if (name !== 'state') throw Error('未找到资源')
-    const { p, state } = await studio()
-    const status = await studioStatus(p.id)
+    const ctx = await studio()
+    const { p, state } = ctx
+    const status = await studioProgress(p.id, ctx)
     return resource(url, {
       ...state,
-      labAvailable: !boundId && existsSync(join(root, 'start.json')),
+      labAvailable: !boundId && !project && existsSync(join(root, 'start.json')),
       activity: status,
       undo: status.undo,
       redo: status.redo,
@@ -175,22 +183,17 @@ export function registerEditor(mcp, ensureLab, boundId = null) {
       stamp: p.id + '-v' + p.version,
     })
   })
-  mcp.registerResource(
-    'Studio changes',
-    template('studio/changed/{stamp}'),
-    json,
-    async (url, { stamp }) => {
-      const { p } = await studio()
-      return resource(url, stamp !== p.id + '-v' + p.version)
-    }
-  )
-  mcp.registerResource(
+  studioResource('Studio changes', 'studio/changed/{stamp}', async (url, { stamp }) => {
+    const { p } = await studio()
+    return resource(url, stamp !== p.id + '-v' + p.version)
+  })
+  studioResource(
     'Studio media',
-    template('studio/media/{stamp}/{file}/{index}'),
-    json,
+    'studio/media/{stamp}/{file}/{index}',
     async (url, { stamp, file, index }) => {
       const current = await studio()
-      if (stamp !== current.p.id + '-v' + current.p.version) throw Error('请刷新工程')
+      if ((boundId && boundId !== current.p.id) || !stamp.startsWith(current.p.id + '-v'))
+        throw Error('请刷新工程')
       return resource(url, await preview(decodeURIComponent(file), Number(index), current))
     }
   )
@@ -218,40 +221,46 @@ export function registerEditor(mcp, ensureLab, boundId = null) {
           'studio-undo',
           'studio-redo',
           'studio-manual',
+          'studio-export',
         ]),
         body: z.record(z.string(), z.unknown()),
       },
       _meta: { ui: { visibility: ['app'] } },
     },
-    async ({ route, body }) => {
-      if (
-        boundId &&
-        (body.project !== boundId ||
-          !['studio-focus', 'studio-undo', 'studio-redo', 'studio-manual'].includes(route))
-      )
-        throw Error('仅支持当前 Studio 工程')
-      const result =
-        route === 'studio-manual'
-          ? await submitManual(body)
-          : route === 'studio-undo' || route === 'studio-redo'
-            ? await commitStudio(body, route.slice(7))
-            : route === 'studio-focus'
-              ? await studioFocus(body)
-              : route === 'upload'
-                ? await upload(
-                    z
-                      .object({
-                        token: z.string().uuid().optional(),
-                        at: z.number().int().nonnegative(),
-                        name: z.string().max(512),
-                        type: z.string().max(128),
-                        data: z.string().max(262144),
-                        done: z.boolean(),
-                      })
-                      .parse(body)
-                  )
-                : await request(route, body)
-      return { content: [{ type: 'text', text: JSON.stringify(result) }] }
-    }
+    async ({ route, body }) =>
+      inVideoProject(!boundId && route.startsWith('studio-') ? body.project : undefined, async () => {
+        if (
+          boundId &&
+          (body.project !== boundId ||
+            !['studio-focus', 'studio-undo', 'studio-redo', 'studio-manual', 'studio-export'].includes(
+              route
+            ))
+        )
+          throw Error('仅支持当前 Studio 工程')
+        const result =
+          route === 'studio-export'
+            ? await startExport(body)
+            : route === 'studio-manual'
+              ? await submitManual(body)
+              : route === 'studio-undo' || route === 'studio-redo'
+                ? await commitStudio(body, route.slice(7))
+                : route === 'studio-focus'
+                  ? await studioFocus(body)
+                  : route === 'upload'
+                    ? await upload(
+                        z
+                          .object({
+                            token: z.string().uuid().optional(),
+                            at: z.number().int().nonnegative(),
+                            name: z.string().max(512),
+                            type: z.string().max(128),
+                            data: z.string().max(262144),
+                            done: z.boolean(),
+                          })
+                          .parse(body)
+                      )
+                    : await request(route, body)
+        return { content: [{ type: 'text', text: JSON.stringify(result) }] }
+      })
   )
 }

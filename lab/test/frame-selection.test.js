@@ -113,6 +113,16 @@ test('Lab 重启后恢复单帧，空帧和普通框选各有独立身份，旧�
     (await call({ picks: { second: [30, 31], line: [30, 31] } })).selectionId,
     frame.selectionId
   )
+  const region = { x: 0.2, y: 0.1, width: 0.4, height: 0.5 }
+  const whole = await call({ frame: 30 })
+  const crop = await call({ frame: 30, region })
+  assert.notEqual(crop.selectionId, whole.selectionId)
+  assert.equal((await call({ frame: 30, region })).selectionId, crop.selectionId)
+  await launch()
+  assert.deepEqual((await call()).frame, crop.frame)
+  await assert.rejects(call({ frame: 30, region: { ...region, x: 0.9 } }), /画面/)
+  assert.equal((await call()).selectionId, crop.selectionId)
+  assert.notEqual((await call({ frame: 30 })).selectionId, crop.selectionId)
   const empty = await call({ frame: 66 })
   assert.deepEqual(empty.items, [])
   assert.notEqual((await call({ frame: 67 })).selectionId, empty.selectionId)

@@ -221,12 +221,12 @@ function submit(b) {
     label = String(b.label || '更新工程').slice(0, 120)
   if (b.action === 'focus') {
     if (b.project !== undefined && b.project !== p.id) throw Error('工程已变化，请重新选择')
-    const context = selection(p, b.picks, b.frame)
+    const context = selection(p, b.picks, b.frame, b.region)
     const instruction = String(b.instruction || '').slice(0, 2000)
     const same =
       focused?.revision === p.revision &&
       focused.instruction === instruction &&
-      focused.frame?.at === context.frame?.at &&
+      JSON.stringify(focused.frame) === JSON.stringify(context.frame) &&
       JSON.stringify(focused.items) === JSON.stringify(context.items)
     return setFocus({
       ...context,
@@ -323,7 +323,7 @@ const server = createServer(async (req, res) => {
   res.setHeader('Referrer-Policy', 'no-referrer')
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
+    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
   )
   res.setHeader('Content-Type', 'application/json; charset=utf-8')
   const json = (x) => res.end(JSON.stringify(x))
@@ -401,12 +401,14 @@ const server = createServer(async (req, res) => {
         'drag.css',
         'caption.js',
         'zoom.js',
+        'player.js',
         'app.js',
         'crew.js',
         'swarm.js',
         'core.js',
         'paint.js',
         'references.js',
+        'region.js',
       ].includes(route)
     )
       return send(req, res, join(web, route || 'index.html'))

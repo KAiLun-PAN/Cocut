@@ -1,14 +1,16 @@
 import { annotationMetadata, references } from './references.js'
+import { bindFrameRegion, cropFrame } from './region.js'
 import { captionPreview } from './caption.js'
-import { timelineZoom, rulerMetrics } from './zoom.js'
-import { waveColumns, dragPlan } from './core.js'
+import { timelineZoom, rulerMetrics, timelineHeight } from './zoom.js'
+import { waveColumns, dragPlan, placementPlan } from './core.js'
 import { selection, change, find, fps, time, stamp, overlap, rangeOf } from './core.js'
 import { textLayer, visible } from './paint.js'
 import { markPath, paintMark } from './mark.js'
 import { pathPoint } from './motion.js'
 import motionPaths from './motion.json' with { type: 'json' }
+import { livePlayer, sourceMonitor } from './player.js'
 import { crewOverlay } from './crew.js'
-const crew = crewOverlay({ markPath, paintMark, pathPoint, paths: motionPaths })
+const crew = crewOverlay({ markPath, paintMark, pathPoint, paths: motionPaths, replayFilm })
 const desktop = typeof native !== 'undefined' ? native : null
 const $ = (id) => document.getElementById(id)
 const make = (parent, tag, cls = '', text = '') => {
@@ -120,6 +122,7 @@ let state,
   muted = false,
   picks = {},
   framePick,
+  regionPick,
   frameImage,
   mode = false,
   multi = false,
@@ -134,24 +137,78 @@ function current() {
 const fmt = (f) => time(f, p.rate)
 const asset = (id) => p.assets.find((x) => x.id === id)
 const videoNodes = new Map()
-function showFrame(force = false) {
-  const scene = current(),
-    content = scene.studio
-      ? [{ track: 'render', id: scene.render, asset: 'render', at: 0, from: 0 }]
-      : visible(scene).filter((c) => overlap(c, frame, frame + 1))
-  const cv = $('titles'),
-    ctx = cv.getContext('2d')
-  ctx.clearRect(0, 0, cv.width, cv.height)
+const player = livePlayer({
+  stage: $('stage'),
+  titles: $('titles'),
+  media: (name) => desktop.media(name),
+  toast,
+})
+const sourceView = sourceMonitor({
+  $,
+  make,
+  setMedia,
+  waveform,
+  icon,
+  toast,
+  restore() {
+    $('total').textContent = '/ ' + fmt(p.frames)
+    showFrame(true)
+  },
+})
+// The swarm plays the same composition silently, without changing the edit cursor.
+function replayFilm(scene) {
+  if (!scene.studio || sourceView.active || play || draft?.dirty) return
+  const opening = $('stage').animate([{ visibility: 'hidden' }, { visibility: 'hidden' }], {
+    duration: 1570,
+  })
+  let tick,
+    started,
+    last = -1
+  function next(t) {
+    if (scene !== p || sourceView.active) return
+    started ??= t
+    const n = Math.min(scene.frames - 1, Math.floor(((t - started) * F) / 1000))
+    if (n !== last) player.show(scene, n, { play: true, muted: true })
+    last = n
+    tick = requestAnimationFrame(next)
+  }
+  const begin = setTimeout(() => {
+    tick = requestAnimationFrame(next)
+  }, 1570)
+  return () => {
+    opening.cancel()
+    clearTimeout(begin)
+    cancelAnimationFrame(tick)
+    if (scene === p && !play) showFrame(true)
+  }
+}
+function showLabFrame(scene, force) {
+  const content = visible(scene).filter((c) => overlap(c, frame, frame + 1))
   const used = new Set()
   for (const [z, c] of content.entries()) {
     if (!c.asset) {
-      if (!play && draft?.preview && draft.clip === c) continue
+      if (!play && draft?.preview && draft.clip === c) {
+        $('stage').querySelector('.captionOverlay').style.zIndex = z + 1
+        continue
+      }
+      const key = 'text:' + c.track
+      let cv = videoNodes.get(key)
+      if (!cv) {
+        cv = make($('stage'), 'canvas')
+        cv.width = scene.width
+        cv.height = scene.height
+        Object.assign(cv.style, { inset: 0, width: '100%', height: '100%' })
+        videoNodes.set(key, cv)
+      }
+      used.add(key)
+      cv.hidden = false
+      cv.style.zIndex = z + 1
+      const ctx = cv.getContext('2d')
+      ctx.clearRect(0, 0, cv.width, cv.height)
       textLayer(ctx, c, cv.width, cv.height)
       continue
     }
-    const m = scene.studio
-        ? { id: scene.render, file: scene.render, kind: 'video', audio: true }
-        : asset(c.asset),
+    const m = asset(c.asset),
       key = c.track + '-' + m.id
     used.add(key)
     let node = videoNodes.get(key)
@@ -161,15 +218,6 @@ function showFrame(force = false) {
         node.preload = 'auto'
         node.playsInline = true
       }
-      // Show the first retained source frame while the preview decodes.
-      const poster = scene.studio && scene.clips.find((c) => c.track === 'v1')?.poster
-      if (poster && desktop)
-        desktop
-          .media(poster)
-          .then((url) => {
-            if (node.isConnected && !node.readyState) node.poster = url
-          })
-          .catch(() => {})
       setMedia(node, m.file)
       node.onerror = () => toast('无法预览 ' + m.name + '，请改用兼容格式')
       videoNodes.set(key, node)
@@ -202,10 +250,23 @@ function showFrame(force = false) {
       node.hidden = true
       node.pause?.()
     }
+}
+function showFrame(force = false) {
+  if (sourceView.active) return
+  const scene = current()
+  if (scene.studio) {
+    const id = draft?.clip.id,
+      r = picks[id]
+    const local = draft?.dirty
+      ? { id, values: draft.values, range: r && { start: r[0], end: r[1] } }
+      : undefined
+    player.show(scene, frame, { play, muted, force, draft: local })
+  } else showLabFrame(scene, force)
   draft?.preview?.sync(frame, play, draft.values)
   $('time').textContent = fmt(frame)
   $('pickFrame').setAttribute('aria-pressed', String(!preview && framePick === frame))
   $('pickFrame').disabled = !!preview
+  regionControl.show(!play && !preview && framePick === frame ? regionPick : undefined)
   const head = $('head')
   if (head)
     head.style.left =
@@ -214,17 +275,20 @@ function showFrame(force = false) {
       'px'
 }
 function pause() {
+  player.pause()
   play = false
   cancelAnimationFrame(raf)
   icon($('play'), 'play')
   for (const n of videoNodes.values()) n.pause?.()
 }
 function seek(f) {
+  sourceView.close()
   pause()
   frame = Math.max(0, Math.min(p.frames - 1, Math.round(f)))
   showFrame(true)
 }
 function toggle() {
+  if (sourceView.active) return sourceView.toggle()
   if (play) {
     pause()
     showFrame(true)
@@ -247,11 +311,16 @@ function toggle() {
   tick()
 }
 $('play').onclick = toggle
-$('prev').onclick = () => seek(frame - 1)
-$('next').onclick = () => seek(frame + 1)
+function stepFrame(by) {
+  if (sourceView.active) return sourceView.step(by)
+  seek(frame + by)
+}
+$('prev').onclick = () => stepFrame(-1)
+$('next').onclick = () => stepFrame(1)
 $('sound').onclick = () => {
   muted = !muted
   icon($('sound'), muted ? 'mute' : 'volume')
+  if (sourceView.active) return sourceView.setMuted(muted)
   showFrame()
 }
 $('full').onclick = safe(() =>
@@ -265,7 +334,7 @@ $('full').onclick = safe(() =>
 // Reuse the original frame range when the zoom changes.
 function waveform(parent, m, color, c) {
   const el = make(parent, 'canvas')
-  const video = c && m.kind === 'video'
+  const video = c && m.kind === 'video' && !/^a[23]$/.test(c.track)
   if (c) parent.classList.add(video ? 'voiceClip' : 'audioClip')
   el.setAttribute('aria-hidden', 'true')
   let shown = c,
@@ -312,29 +381,12 @@ function dialog(title) {
 }
 $('close').onclick = () => $('dialog').close()
 $('dialog').onclose = () => $('dialogBody').replaceChildren()
-function viewAsset(m) {
-  pause()
-  const root = dialog(m.name)
-  const el = make(root, m.kind === 'image' ? 'img' : m.kind)
-  setMedia(el, m.file)
-  el.controls = true
-  make(root, 'p', '', m.type + ' · ' + m.file + (m.code ? ' · 源码 ' + m.code : ''))
-  if (!p.studio)
-    button(
-      root,
-      '添加到播放头',
-      () => {
-        $('dialog').close()
-        return insert(m)
-      },
-      'soft'
-    )
-}
 function library(previous) {
   const root = $('assets')
   const oldAssets = new Map(previous?.assets.map((a) => [a.id, a]))
   const cards = new Map([...root.children].map((el) => [el.dataset.assetId, el]))
   for (const m of p.assets) {
+    if (m.insertSource) continue
     const existing = cards.get(m.id)
     if (existing && JSON.stringify(oldAssets.get(m.id)) === JSON.stringify(m)) {
       root.append(existing)
@@ -344,8 +396,26 @@ function library(previous) {
     const card = make(root, 'div', 'asset'),
       cover = make(card, 'div', 'cover')
     card.dataset.assetId = m.id
-    cover.title = '预览 ' + m.name
-    cover.onclick = () => viewAsset(m)
+    cover.title = '预览 ' + m.name + ' · 可拖到时间线'
+    cover.tabIndex = 0
+    cover.setAttribute('role', 'button')
+    cover.setAttribute('aria-label', '预览 ' + m.name)
+    cover.setAttribute('aria-pressed', 'false')
+    card.onclick = () => {
+      if (cover.getAttribute('aria-pressed') === 'true') return
+      pause()
+      sourceView.open(m, card, p.rate, muted)
+    }
+    cover.onkeydown = (e) => {
+      if (
+        e.target === cover &&
+        (e.key === 'Enter' || (e.code === 'Space' && cover.getAttribute('aria-pressed') !== 'true'))
+      ) {
+        e.preventDefault()
+        e.stopPropagation()
+        card.click()
+      }
+    }
     if (m.wave && m.kind === 'audio') waveform(cover, m, '#67dacc')
     else if (m.poster) setMedia(make(cover, 'img'), m.poster)
     if (m.frames) make(cover, 'small', '', fmt(m.frames).slice(0, -4))
@@ -386,19 +456,29 @@ $('here').onclick = () => {
     .map((c) => [c.id, null])
   select(Object.fromEntries(ids))
 }
+function frameToPick() {
+  if (!p || placing || sourceView.active || preview || $('grid').onpointermove || !allowEdit()) return
+  return play && p.studio ? (player.currentFrame() ?? frame) : frame
+}
 function pickCurrentFrame() {
-  if (!p || preview || $('grid').onpointermove || !allowEdit()) return
-  const movie = p.studio && videoNodes.get('render-' + p.render)
-  const at =
-    play && movie?.readyState >= 2
-      ? Math.min(p.frames - 1, Math.max(0, Math.floor(movie.currentTime * F + 1e-6)))
-      : frame
-  select({}, at, at)
+  const at = frameToPick()
+  if (at !== undefined) select({}, at, at)
 }
 $('pickFrame').onclick = pickCurrentFrame
-$('stage').onclick = (event) => {
-  if (event.target === $('stage')) pickCurrentFrame()
-}
+const regionControl = bindFrameRegion($('stage'), {
+  pick: pickCurrentFrame,
+  begin() {
+    const at = frameToPick()
+    if (at === undefined) return
+    seek(at)
+    return { scene: p, at, epoch: focusEpoch }
+  },
+  submit({ scene, at, epoch }, region) {
+    if (scene === p && epoch === focusEpoch && !play && at === frameToPick())
+      select({}, at, at, undefined, region)
+  },
+})
+window.addEventListener('blur', regionControl.cancel)
 $('multi').onclick = () => {
   multi = !multi
   $('multi').classList.toggle('on', multi)
@@ -452,6 +532,7 @@ const panel = desktop
               ref.at === s.frame.at &&
               ref.endExclusive === s.frame.endExclusive &&
               ref.time === s.frame.time &&
+              JSON.stringify(ref.region) === JSON.stringify(s.frame.region) &&
               ref.rate === s.rate &&
               ref.version === s.version
             )
@@ -480,7 +561,9 @@ function sendFocus(restored) {
     action: 'focus',
     project: p.id,
     revision: p.revision,
-    ...(framePick !== undefined ? { frame: framePick } : { picks: structuredClone(picks) }),
+    ...(framePick !== undefined
+      ? { frame: framePick, region: regionPick }
+      : { picks: structuredClone(picks) }),
   }
   serial = serial
     .catch(() => {})
@@ -510,11 +593,13 @@ function sendFocus(restored) {
   })
   return serial
 }
-function select(next, f, stillAt, restored) {
-  if ((saving || draft?.dirty) && !allowEdit()) return
+function select(next, f, stillAt, restored, region = restored?.frame?.region) {
+  sourceView.close()
+  if ((saving || draft?.dirty || draft?.stale) && !allowEdit()) return
   preview = null
   picks = next
   framePick = stillAt
+  regionPick = region
   if (f !== undefined) seek(f)
   highlight()
   inspector()
@@ -573,6 +658,146 @@ function laneAction(t, k) {
     [{ action: 'track', id: t.id, [k]: !t[k] }],
     t.name + ' · ' + (k === 'locked' ? (t.locked ? '解锁' : '锁定') : t.hidden ? '显示' : '隐藏')
   )
+}
+// Only the DOM and monitor move during the drag. Keep the published model
+// intact for focus, undo, concurrent saves and cancellation.
+function bindTrackHandle(handle, track) {
+  const base = p
+  const origin = base.tracks.indexOf(track)
+  const grid = $('grid')
+  const scroll = $('scroll')
+  const row = handle.parentElement
+  const orderAt = (to) => {
+    const tracks = base.tracks.slice()
+    tracks.splice(origin, 1)
+    tracks.splice(to, 0, track)
+    return tracks
+  }
+  const ready = () => {
+    if (placing || grid.onpointermove || base !== p || p.tracks.length < 2) return false
+    if (preview) return toast('请先应用或退出提案预览')
+    return allowEdit()
+  }
+  const commit = safe(async (to, keyboard) => {
+    const order = orderAt(to).map((t) => t.id)
+    try {
+      if (base.studio) await saveStudio('manual', { gesture: { type: 'reorder', order } })
+      else await apply([{ action: 'reorder', order }], '调整轨道顺序')
+      if (keyboard && p.id === base.id) {
+        const lane = [...grid.querySelectorAll('.lane[data-id]')].find((el) => el.dataset.id === track.id)
+        lane?.previousElementSibling.focus({ preventScroll: true })
+        if (lane) {
+          const box = lane.getBoundingClientRect()
+          const top = grid.querySelector('.ruler').getBoundingClientRect().bottom
+          const bottom = scroll.getBoundingClientRect().bottom
+          scroll.scrollTop += Math.min(0, box.top - top) + Math.max(0, box.bottom - bottom)
+        }
+      }
+    } catch (err) {
+      if (base === p) draw()
+      throw err
+    }
+  })
+  handle.classList.add('sortable')
+  handle.tabIndex = 0
+  handle.role = 'group'
+  handle.title = track.name + ' · 拖动整行换层 · ⌥ ↑ ↓'
+  handle.setAttribute('aria-label', track.name + '，调整轨道顺序，第 ' + (origin + 1) + ' 层')
+  handle.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown')
+  handle.onkeydown = (e) => {
+    if (e.target !== handle || !e.altKey || !['ArrowUp', 'ArrowDown'].includes(e.key)) return
+    e.stopPropagation()
+    e.preventDefault()
+    const to = origin + (e.key === 'ArrowUp' ? -1 : 1)
+    if (to >= 0 && to < base.tracks.length && ready()) {
+      sourceView.close()
+      commit(to, true)
+    }
+  }
+  handle.onpointerdown = (e) => {
+    if (e.target.closest('button') || e.button !== 0 || !e.isPrimary || !ready()) return
+    e.preventDefault()
+    const id = e.pointerId
+    const rect = row.getBoundingClientRect()
+    const offset = e.clientY - rect.top
+    const ruler = grid.querySelector('.ruler')
+    const others = [...grid.querySelectorAll('.track:not(.ruler)')].filter((r) => r !== row)
+    let target = origin,
+      active = false,
+      tick,
+      y = e.clientY
+    function put(index) {
+      target = index
+      grid.insertBefore(row, others[index] || $('head'))
+      const tracks = orderAt(index)
+      if (base.studio) {
+        const edit = { ...base.edit, trackOrder: tracks.map((t) => t.id) }
+        player.show({ ...base, tracks, edit }, frame, { play: false, muted: true })
+      } else showLabFrame({ ...base, tracks }, false)
+    }
+    function position() {
+      const start = grid.getBoundingClientRect().top + ruler.offsetHeight
+      const dy = Math.max(0, Math.min(y - offset - start, others.length * rect.height))
+      const index = Math.round(dy / rect.height)
+      if (index !== target) put(index)
+      row.style.transform = 'translateY(' + (dy - target * rect.height) + 'px)'
+    }
+    function autoScroll() {
+      tick = undefined
+      const bottom = scroll.getBoundingClientRect().bottom
+      const top = ruler.getBoundingClientRect().bottom
+      const step = Math.max(-14, Math.min(0, y - top - 18)) + Math.min(14, Math.max(0, y - bottom + 18))
+      if (!step) return
+      const before = scroll.scrollTop
+      scroll.scrollTop += step
+      if (scroll.scrollTop !== before) tick = requestAnimationFrame(autoScroll)
+    }
+    function move(m) {
+      if (m.pointerId !== id) return
+      y = m.clientY
+      if (!active) {
+        if (Math.abs(y - e.clientY) < 4) return
+        active = true
+        pause()
+        row.classList.add('liftingRow')
+        grid.classList.add('sorting')
+        scroll.addEventListener('scroll', position)
+      }
+      position()
+      if (!tick) tick = requestAnimationFrame(autoScroll)
+    }
+    function finish(save) {
+      cancelAnimationFrame(tick)
+      scroll.removeEventListener('scroll', position)
+      window.removeEventListener('blur', cancel)
+      grid.removeEventListener('pointermove', move)
+      grid.removeEventListener('pointerup', up)
+      grid.removeEventListener('pointercancel', cancel)
+      grid.removeEventListener('lostpointercapture', cancel)
+      if (grid.hasPointerCapture(id)) grid.releasePointerCapture(id)
+      placing = null
+      row.classList.remove('liftingRow')
+      grid.classList.remove('sorting')
+      row.style.transform = ''
+      if (!active || base !== p) return
+      if (save && target !== origin && allowEdit()) return commit(target, false)
+      if (target !== origin) grid.insertBefore(row, others[origin] || $('head'))
+      showFrame()
+    }
+    function up(m) {
+      if (m.pointerId === id) finish(true)
+    }
+    function cancel(m) {
+      if (m?.pointerId == null || m.pointerId === id) finish(false)
+    }
+    placing = { clear: cancel }
+    grid.setPointerCapture(id)
+    grid.addEventListener('pointermove', move)
+    grid.addEventListener('pointerup', up)
+    grid.addEventListener('pointercancel', cancel)
+    grid.addEventListener('lostpointercapture', cancel)
+    window.addEventListener('blur', cancel)
+  }
 }
 // Keep the proposed geometry on screen until the validated edit is published.
 // The selection and the source project still point at the last saved version.
@@ -679,14 +904,18 @@ function draw(previous) {
   clearTimeout(waveTimer)
   const g = $('grid')
   // Retain decoded thumbnails and waveform canvases across Studio revisions.
-  const reuse =
-    !g.classList.contains('pendingEdit') &&
-    previous?.studio &&
-    previous.id === p.id &&
-    previous.frames === p.frames
+  const reuse = previous?.studio && previous.id === p.id && previous.frames === p.frames
+  const reusableMedia = new Set()
+  if (reuse)
+    for (const a of previous.assets) {
+      const next = asset(a.id)
+      if (next?.file === a.file && JSON.stringify(a.wave) === JSON.stringify(next?.wave))
+        reusableMedia.add(a.id)
+    }
   const old = new Map(reuse ? previous.clips.map((c) => [c.id, c]) : [])
   const blocks = new Map(reuse ? [...g.querySelectorAll('.clip')].map((el) => [el.dataset.id, el]) : [])
   g.classList.remove('pendingEdit')
+  g.style.setProperty('--track-count', Math.max(1, p.tracks.length))
   g.replaceChildren()
   const top = make(g, 'div', 'track ruler')
   make(top, 'div', 'laneName', '时间线')
@@ -695,8 +924,9 @@ function draw(previous) {
     const row = make(g, 'div', 'track' + (t.hidden ? ' muted' : ''))
     row.style.setProperty('--color', t.color)
     const left = make(row, 'div', 'laneName')
+    bindTrackHandle(left, t)
     make(left, 'i')
-    make(left, 'span', 'truncate', t.name).title = t.name
+    make(left, 'span', 'truncate', t.name)
     if (!p.studio)
       button(
         left,
@@ -721,8 +951,9 @@ function draw(previous) {
       const keep =
         retained &&
         JSON.stringify(old.get(c.id)) === JSON.stringify(c) &&
-        (!m?.wave ||
-          JSON.stringify(previous.assets.find((a) => a.id === c.asset)?.wave) === JSON.stringify(m.wave))
+        (!m || reusableMedia.has(m.id)) &&
+        !retained.hidden &&
+        !retained.querySelector('.cutLine')
       const el = keep ? lane.appendChild(retained) : make(lane, 'div', 'clip')
       el.dataset.id = c.id
       el.title = (c.text || c.name) + ' · ' + stamp(c.at, c.at + c.frames, p.rate)
@@ -740,11 +971,13 @@ function draw(previous) {
       )
       sizeClip(el, c, unit, m?.wave)
       if (keep) continue
-      if (c.poster || m?.poster) {
+      const audioLane = p.studio && /^a[23]$/.test(t.id)
+      if (!audioLane && (c.poster || m?.poster)) {
         el.classList.add('covered')
         setMedia(el, c.poster || m.poster, true)
       }
-      if (m?.wave) waveform(el, m, t.color, c)
+      if (m?.wave && (!p.studio || audioLane || t.id === 'v1' || t.id === 'score'))
+        waveform(el, m, t.color, c)
     }
   }
   make(g, 'div').id = 'head'
@@ -755,12 +988,225 @@ function draw(previous) {
   showFrame()
   requests()
 }
+// Bin cards and the source viewer share a single copy gesture. Track the
+// original revision for the entire drag, including any edge scrolling.
+let placing
+document.addEventListener('dragstart', (e) => {
+  if (e.target.closest('#assets .asset, [data-source-drag]')) e.preventDefault()
+})
+document.addEventListener('pointerdown', (e) => {
+  const origin = e.target.closest('#assets .asset, [data-source-drag]')
+  if (
+    !origin ||
+    e.button !== 0 ||
+    !e.isPrimary ||
+    e.target.closest('button') ||
+    placing ||
+    $('grid').onpointermove
+  )
+    return
+  const media = asset(origin.dataset.assetId || origin.dataset.sourceDrag)
+  if (!media || document.fullscreenElement || document.querySelector('.viewer.expanded')) return
+  const base = p,
+    grid = $('grid'),
+    viewport = $('scroll')
+  const range = sourceView.range(media.id)
+  const controls = new AbortController()
+  const listen = (el, type, fn) => el.addEventListener(type, fn, { signal: controls.signal, capture: true })
+  let badge,
+    guide,
+    ghost,
+    last,
+    scrollFrame,
+    dragging = false
+  const extra = []
+  const targets = new Map([...grid.querySelectorAll('.lane[data-id]')].map((el) => [el.dataset.id, el]))
+  function addLane(track, name, color, replace) {
+    const row = make(grid, 'div', 'track binLane')
+    extra.push(row)
+    row.style.setProperty('--color', color)
+    // Borrow an incompatible lane while dragging. The existing target tracks
+    // keep their exact positions even if the pointer moves there in one step.
+    const borrowed = targets.get(replace)?.parentElement
+    if (borrowed) {
+      row.style.position = 'absolute'
+      row.style.top = borrowed.offsetTop + 'px'
+    }
+    make(row, 'div', 'laneName', '＋ ' + name)
+    const site = make(row, 'div', 'lane')
+    site.dataset.drop = track
+    targets.set(track, site)
+  }
+  function begin() {
+    dragging = true
+    if (preview) {
+      toast('请先退出提案预览')
+      return false
+    }
+    if (!allowEdit()) return false
+    pause()
+    sourceView.pause()
+    if (e.isTrusted) origin.setPointerCapture(e.pointerId)
+    document.body.classList.add('placing')
+    origin.classList.add('lifting')
+    if (base.studio) {
+      if (media.kind !== 'audio' && !(targets.has('v2') && targets.has('v3'))) {
+        const id = targets.has('v2') ? 'v3' : 'v2'
+        addLane(id, id.toUpperCase() + ' 画面', '#8cbbfc', targets.has('sub') ? 'sub' : 'title')
+      }
+      if ((media.kind === 'audio' || media.audio) && !(targets.has('a2') && targets.has('a3'))) {
+        const id = targets.has('a2') ? 'a3' : 'a2'
+        addLane(id, id.toUpperCase() + ' 音频', '#6cd8c6', 'score')
+      }
+    } else addLane('', '新轨道', media.color || '#bea7ff')
+    guide = make(grid, 'div', 'dragGuide')
+    badge = make(document.body, 'div', 'dragBadge binBadge')
+    ghost = make(grid, 'div', 'binGhost')
+    const thumb = [...$('assets').children]
+      .find((c) => c.dataset.assetId === media.id)
+      ?.querySelector('img')
+    if (thumb?.src) ghost.style.backgroundImage = 'url("' + thumb.src + '")'
+    make(ghost, 'span', 'truncate', media.name)
+    return true
+  }
+  function paint(m) {
+    const view = viewport.getBoundingClientRect()
+    const scale = grid.querySelector('.ruler .lane')
+    const rect = scale.getBoundingClientRect()
+    const unit = rect.width / base.frames
+    const inside =
+      m.clientX >= view.left + scale.offsetLeft &&
+      m.clientX <= view.left + viewport.clientWidth &&
+      m.clientY >= rect.bottom &&
+      m.clientY < view.top + viewport.clientHeight
+    const hit =
+      inside &&
+      [...targets].reverse().find(([, lane]) => {
+        const r = lane.getBoundingClientRect()
+        return m.clientY >= r.top && m.clientY < r.bottom
+      })
+    const plan =
+      hit &&
+      placementPlan(base, media, range, {
+        track: hit[0],
+        pointer: (m.clientX - rect.left) / unit,
+        playhead: frame,
+        tolerance: m.altKey ? 0 : Math.floor(5 / unit),
+      })
+    const op = plan?.gesture
+    ghost.hidden = !op
+    guide.hidden = !op || !!plan?.error
+    if (op) {
+      const lane = hit[1],
+        left = scale.offsetLeft
+      const size = Math.max(2, Math.min(base.frames - op.at, op.frames) * unit)
+      ghost.style.setProperty('--color', getComputedStyle(lane).getPropertyValue('--color'))
+      ghost.style.left = left + Math.min(op.at * unit, rect.width - size) + 'px'
+      ghost.style.width = size + 'px'
+      ghost.style.top = lane.parentElement.offsetTop + 3 + 'px'
+      ghost.style.height = lane.offsetHeight - 5 + 'px'
+      ghost.classList.toggle('badDrop', !!plan.error)
+      guide.classList.toggle('snap', plan.guide !== undefined)
+      guide.style.left = left + (plan.guide ?? op.at) * unit + 'px'
+    }
+    const kind =
+      op &&
+      (base.studio
+        ? op.track.toUpperCase() +
+          (op.track === 'v1' ? ' 插入' : op.track[0] === 'a' && media.kind === 'video' ? ' 仅音频' : '')
+        : '添加')
+    badge.textContent =
+      plan?.error ||
+      (op
+        ? kind + ' · ' + stamp(op.at, op.at + op.frames, base.rate)
+        : media.name + ' · ' + fmt(range?.frames || media.frames || Math.round(F * 3)))
+    badge.classList.toggle('badDrop', !!plan?.error)
+    badge.style.left = Math.max(8, Math.min(innerWidth - badge.offsetWidth - 8, m.clientX + 10)) + 'px'
+    badge.style.top = Math.max(6, Math.min(innerHeight - 34, m.clientY - 41)) + 'px'
+    return plan
+  }
+  function edgeScroll() {
+    scrollFrame = 0
+    if (!last || p !== base) return clear()
+    const view = viewport.getBoundingClientRect()
+    const { clientX: x, clientY: y } = last
+    if (y < view.top || y > view.bottom || x < view.left || x > view.right) return
+    const speed = (v, a, b) =>
+      v < a ? -Math.min(16, Math.ceil((a - v) / 2)) : v > b ? Math.min(16, Math.ceil((v - b) / 2)) : 0
+    const { scrollTop, scrollLeft } = viewport
+    const scale = grid.querySelector('.ruler .lane')
+    viewport.scrollLeft += speed(x, view.left + scale.offsetLeft + 22, view.right - 22)
+    viewport.scrollTop += speed(y, view.top + scale.offsetHeight + 10, view.bottom - 12)
+    if (scrollTop !== viewport.scrollTop || scrollLeft !== viewport.scrollLeft) {
+      paint(last)
+      scrollFrame = requestAnimationFrame(edgeScroll)
+    }
+  }
+  function clear(pending = false) {
+    controls.abort()
+    cancelAnimationFrame(scrollFrame)
+    placing = null
+    if (!dragging) return
+    badge?.remove()
+    guide?.remove()
+    if (pending === true) ghost.classList.add('saving')
+    else for (const el of [ghost, ...extra]) el?.remove()
+    document.body.classList.remove('placing')
+    origin.classList.remove('lifting')
+    if (origin.hasPointerCapture(e.pointerId)) origin.releasePointerCapture(e.pointerId)
+    // A captured pointerup generates a click on the card even outside it.
+    const suppress = (event) => {
+      if (origin.contains(event.target)) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+      }
+    }
+    window.addEventListener('click', suppress, true)
+    setTimeout(() => window.removeEventListener('click', suppress, true), 0)
+  }
+  const moved = (m) => Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) >= 5
+  placing = { clear }
+  listen(window, 'blur', (event) => {
+    if (event.target === window) clear()
+  })
+  listen(origin, 'lostpointercapture', clear)
+  listen(window, 'pointercancel', clear)
+  listen(window, 'pointermove', (m) => {
+    if (m.pointerId !== e.pointerId || (!dragging && !moved(m))) return
+    if (p !== base || !origin.isConnected || (!dragging && !begin())) return clear()
+    last = m
+    paint(m)
+    if (!scrollFrame) scrollFrame = requestAnimationFrame(edgeScroll)
+  })
+  listen(window, 'pointerup', (m) => {
+    if (m.pointerId !== e.pointerId) return
+    if (!dragging || p !== base) return clear()
+    const plan = paint(m)
+    clear(plan && !plan.error && base.studio)
+    if (!plan) return
+    if (plan.error) return toast(plan.error)
+    if (!allowEdit()) return draw()
+    const gesture = plan.gesture
+    safe(async () => {
+      if (base.studio) return saveStudio('manual', { gesture })
+      await add({
+        asset: media.id,
+        at: gesture.at,
+        frames: gesture.frames,
+        values: { from: gesture.from },
+        ...(gesture.track ? { track: gesture.track } : { newTrack: true, lane: media.label || media.type }),
+      })
+    })()
+  })
+})
+
+timelineHeight($('timelineResize'), resizeTimeline)
 timelineZoom({
   timeline: document.querySelector('.timeline'),
   scroll: $('scroll'),
   slider: $('zoom'),
   redraw: resizeTimeline,
-  ready: () => !!p && !$('grid').onpointermove,
+  ready: () => !!p && !placing && !$('grid').onpointermove,
 })
 window.addEventListener('resize', () => {
   if (p) {
@@ -796,7 +1242,7 @@ $('grid').onpointerdown = (e) => {
   const lane = e.target.closest('.lane')
   const grid = $('grid'),
     viewport = $('scroll')
-  if (!lane || e.button !== 0 || !e.isPrimary || grid.onpointermove) return
+  if (!lane || placing || e.button !== 0 || !e.isPrimary || grid.onpointermove) return
   const onTrack = !!lane.dataset.id
   if (preview && onTrack) return toast('请先应用或退出提案预览')
   if (onTrack && !allowEdit()) return
@@ -879,6 +1325,23 @@ $('grid').onpointerdown = (e) => {
       (!edge && (m.clientX < view.left + lane.offsetLeft || (vertical && !covers(target, m))))
     )
       plan.error = '移回时间线后松开'
+    if (p.studio && !plan.error) {
+      // Scrub the proposed in/out frame before a drop. No draft is published.
+      const atFrame = Math.max(0, Math.min(p.frames - 1, at + (edge === 'right' ? frames - 1 : 0)))
+      let scene = p
+      if (clip.track === 'sub') {
+        const captions = p.edit.captions.map((c, i) =>
+          i === clip.metadata.index ? { ...c, start: at / F, end: (at + frames) / F } : c
+        )
+        scene = { ...p, edit: { ...p.edit, captions } }
+      } else {
+        const clips = p.clips
+          .filter((c) => c === clip || c.track !== plan.track || !overlap(c, atFrame, atFrame + 1))
+          .map((c) => (c === clip ? { ...c, ...plan.values, track: plan.track } : c))
+        scene = { ...p, clips }
+      }
+      player.show(scene, atFrame, { play: false, muted: true })
+    }
     const source = lane.getBoundingClientRect()
     const top = target.parentElement.getBoundingClientRect().top - source.top
     block.classList.toggle('badDrop', !!plan.error)
@@ -948,6 +1411,7 @@ $('grid').onpointerdown = (e) => {
   function clear() {
     cancelAnimationFrame(scrollTick)
     if (badge) {
+      if (p.studio) showFrame()
       grid.classList.remove('adjusting', 'trimming')
       block.classList.remove('dragging', 'badDrop')
       block.style.cssText = oldStyle
@@ -1053,7 +1517,11 @@ async function labPicture(scene, at) {
     .sort((a, b) => Number(a.style.zIndex) - Number(b.style.zIndex))
   const until = performance.now() + 3500
   const valid = () => scene === p && !play && !preview && frame === at && framePick === at
-  while (media.some((n) => (n.tagName === 'VIDEO' ? n.readyState < 2 || n.seeking : !n.naturalWidth))) {
+  while (
+    media.some((n) =>
+      n.tagName === 'VIDEO' ? n.readyState < 2 || n.seeking : n.tagName === 'IMG' && !n.naturalWidth
+    )
+  ) {
     if (!valid() || performance.now() >= until) return
     await new Promise((resolve) => setTimeout(resolve, 32))
   }
@@ -1067,6 +1535,11 @@ async function labPicture(scene, at) {
   ctx.fillStyle = 'black'
   ctx.fillRect(0, 0, p.width, p.height)
   for (const n of media) {
+    if (n.tagName === 'CANVAS') {
+      ctx.globalAlpha = 1
+      ctx.drawImage(n, 0, 0)
+      continue
+    }
     const w = n.videoWidth || n.naturalWidth,
       h = n.videoHeight || n.naturalHeight
     const boxW = (parseFloat(n.style.width) * p.width) / 100,
@@ -1077,13 +1550,19 @@ async function labPicture(scene, at) {
     ctx.globalAlpha = Number(n.style.opacity)
     ctx.drawImage(n, x, y, w * fit, h * fit)
   }
-  ctx.globalAlpha = 1
-  ctx.drawImage($('titles'), 0, 0)
   return canvas.toDataURL('image/jpeg', 0.91)
 }
-function frameInspector(root, at) {
+function showBlenderFrames(root, item) {
+  const b = item?.videoResult?.blender
+  if (!b) return
+  const last = b.endExclusive - 1
+  meta(root, 'Blender', (last === b.start ? b.start : b.start + ' – ' + last) + ' 帧', true)
+}
+function frameInspector(root, at, items) {
+  const region = regionPick
+  const label = region ? '画面区域' : '单帧'
   const row = make(root, 'div', 'row')
-  make(row, 'b', '', '单帧')
+  make(row, 'b', '', label)
   button(row, '取消选择', () => select({}), '', 'close')
   const jump = button(
     root,
@@ -1101,22 +1580,38 @@ function frameInspector(root, at) {
   jump.textContent = ''
   const pic = make(jump, 'img')
   pic.alt = '正在读取画面'
-  pic.style.aspectRatio = p.width + '/' + p.height
+  pic.style.aspectRatio = p.width * (region?.width ?? 1) + '/' + p.height * (region?.height ?? 1)
   make(jump, 'strong', '', fmt(at))
   meta(root, '帧号', String(at))
   meta(root, '帧率', Number(F.toFixed(3)) + ' fps')
-  root.setAttribute('oai-annotatable', 'CoCut · 单帧 · ' + fmt(at))
+  showBlenderFrames(
+    root,
+    items.find((i) => i.trackId === 'v1')
+  )
+  if (region) {
+    const pct = (n) => +(n * 100).toFixed(1) + '%'
+    meta(root, '左上角', pct(region.x) + ', ' + pct(region.y))
+    meta(root, '宽 × 高', pct(region.width) + ' × ' + pct(region.height))
+  }
+  root.setAttribute('oai-annotatable', 'CoCut · ' + label + ' · ' + fmt(at))
   frameImage = (p.studio ? api('still', { frame: at }).then((r) => r.src) : labPicture(p, at))
-    .catch(() => undefined)
     .then(async (src) => {
-      if (!pic.isConnected) return
-      if (!src) {
-        pic.hidden = true
-        return
+      if (!pic.isConnected || !src) return
+      if (region) {
+        const original = new Image()
+        original.src = src
+        await original.decode()
+        if (!pic.isConnected) return
+        src = cropFrame(document.createElement('canvas'), original, region)
       }
       pic.src = src
-      pic.alt = '单帧 ' + fmt(at)
+      pic.alt = label + ' ' + fmt(at)
       await pic.decode().catch(() => {})
+      return src
+    })
+    .catch(() => undefined)
+    .then((src) => {
+      if (!src) pic.hidden = true
       return src
     })
 }
@@ -1126,18 +1621,20 @@ function inspector() {
   root.replaceChildren()
   frameImage = undefined
   root.removeAttribute('oai-annotatable')
-  const items = selection(p, picks, framePick).items
+  const items = selection(p, picks, framePick, regionPick).items
   section((framePick !== undefined || items.length) && !preview)
   $('annotate').hidden = (panel.embedded && !desktop?.local) || !canAnnotate
   $('copy').hidden = panel.embedded && !desktop?.local && status !== '同步失败' && status !== '仅本地选区'
   $('refStatus').textContent = panel.embedded ? status : ''
-  if (framePick !== undefined) return frameInspector(root, framePick)
+  if (framePick !== undefined) return frameInspector(root, framePick, items)
   const summary = $('summary')
   summary.replaceChildren()
   if (p.studio) meta(summary, 'Studio', p.id.slice(0, 8) + ' · v' + p.version, true)
   meta(summary, '画幅', p.width + ' × ' + p.height)
   meta(summary, '帧率', Number(F.toFixed(2)) + ' fps')
   meta(summary, '时长', fmt(p.frames))
+  if (p.videoResult?.blender) meta(summary, '源工程', p.videoResult.blender.file)
+  make(summary, 'p', 'hint', '单击画面引用整帧，拖动框选局部。')
   if (!items.length) return
   const single = items.length === 1,
     first = items[0]
@@ -1157,6 +1654,7 @@ function inspector() {
     const b = button(root, '精确选段', () => precise(first, find(p.clips, first.clip)), 'rangeTime')
     b.textContent = t
     b.title = '精确选段 · ' + first.frames + ' 帧'
+    showBlenderFrames(root, first)
     if (!p.studio || ['sub', 'title', 'v1', 'v2', 'v3', 'a2', 'a3', 'score'].includes(first.trackId))
       properties(root, first)
     if (first.source || first.code || first.metadata?.cue != null) {
@@ -1206,11 +1704,11 @@ function resetDraft() {
   draft = undefined
 }
 function allowEdit() {
-  if (saving || ['rendering', 'loading', 'retry'].includes(state.activity?.status)) {
+  if (saving || ['saving', 'loading', 'retry'].includes(state.activity?.status)) {
     toast('正在保存，请稍候')
     return false
   }
-  if (draft?.dirty) {
+  if (draft?.dirty || draft?.stale) {
     toast('请先应用或取消右侧修改')
     return false
   }
@@ -1243,9 +1741,10 @@ function properties(root, i) {
   let all, undo, submit
   function update() {
     model.dirty = !!Object.keys(values).length
-    submit.disabled = !model.dirty
-    undo.hidden = !model.dirty
-    model.preview?.sync(frame, play, values)
+    submit.disabled = !!model.stale || !model.dirty
+    undo.hidden = !model.stale && !model.dirty
+    if (p.studio) showFrame()
+    else model.preview?.sync(frame, play, values)
   }
   function set(k, v, initial) {
     if (v === initial) delete values[k]
@@ -1290,7 +1789,7 @@ function properties(root, i) {
           position(controls.x.valueAsNumber / 100, controls.y.valueAsNumber / 100, false, true)
         return
       }
-      set(k, el.valueAsNumber / mult, value)
+      if (el.validity.valid) set(k, el.valueAsNumber / mult, value)
     }
     return el
   }
@@ -1317,8 +1816,10 @@ function properties(root, i) {
     all.checked = true
     check.append('同步全片位置')
     all.onchange = () => {
-      if ('all' in values) values.all = all.checked
-      else if (all.checked) position(controls.x.valueAsNumber / 100, controls.y.valueAsNumber / 100)
+      if ('all' in values) {
+        values.all = all.checked
+        update()
+      } else if (all.checked) position(controls.x.valueAsNumber / 100, controls.y.valueAsNumber / 100)
     }
     make(form, 'p', 'hint', '可在预览画面拖动字幕')
     if (!p.studio) {
@@ -1328,8 +1829,8 @@ function properties(root, i) {
       color.oninput = () => set('color', color.value, c.color || '#ffffff')
       number('scale', '缩放 %', c.scale ?? 0.9, 100, 5, 100)
     }
-    model.preview = captionPreview({ stage: $('stage'), p, c, move: position, api })
-    if (!p.studio) showFrame()
+    model.preview = captionPreview({ stage: $('stage'), p, c, move: position })
+    showFrame()
   } else if (p.studio && c.track === 'score') {
     menu('music', '配乐', c.name.split(' · ').at(-1), [
       ['soul', 'Soul'],
@@ -1374,12 +1875,17 @@ function properties(root, i) {
     }
   }
   const actions = make(form, 'div', 'actions')
-  undo = button(actions, '取消', () => inspector())
+  undo = button(actions, '取消', async () => {
+    const stale = model.stale
+    inspector()
+    showFrame()
+    if (stale) await load()
+  })
   submit = button(
     actions,
     partial ? '应用到选区' : '应用修改',
     async () => {
-      if (draft !== model || p !== base || !Object.hasOwn(picks, c.id))
+      if (model.stale || draft !== model || p !== base || !Object.hasOwn(picks, c.id))
         throw Error('选区已更新，请重新选择')
       if (!form.reportValidity() || !model.dirty) return
       if (p.studio) {
@@ -1545,6 +2051,8 @@ function events() {
     make(row, 'div', '', ev.label)
   }
   if (!state.events.length) make($('history'), 'p', '', '暂无记录')
+  if (p.studio) return showExport(state.activity?.export)
+  $('download').hidden = true
   $('export').disabled = state.exporting
   $('export').lastChild.textContent = state.exporting ? '正在导出…' : '导出视频'
 }
@@ -1552,24 +2060,71 @@ async function load() {
   const id = ++seq,
     next = await api('state')
   if (id !== seq && p && p.revision >= next.p.revision) return
+  if (p?.studio && p.id === next.p.id) {
+    if (next.p.version < p.version) return
+    if (next.p.version !== p.version && !saving && (draft?.dirty || draft?.stale)) {
+      if (!draft.stale) {
+        draft.stale = true
+        $('inspect').querySelector('.primary')?.setAttribute('disabled', '')
+        make($('inspect'), 'p', 'hint', '工程已更新。当前输入已保留，取消后载入最新版。')
+        toast('其他编辑已保存，请核对最新版本')
+      }
+      return
+    }
+  }
   const changed = p?.revision !== next.p.revision || p?.id !== next.p.id
   state = next
+  if (!changed && p.studio) {
+    // A freshly synthesized bed can finish after the save. Patch only its
+    // waveform, leaving the playhead, inspector, selection and cursors intact.
+    const track = asset('score')
+    const ready =
+      track?.waveUnavailable && next.p.assets.find((a) => a.id === 'score' && a.file === track.file)?.wave
+    if (ready) {
+      track.wave = ready
+      delete track.waveUnavailable
+      const lane = $('grid').querySelector('.clip[data-id="score"]')
+      const card = $('assets').querySelector('[data-asset-id="score"] .cover')
+      if (lane) waveform(lane, track, find(p.tracks, 'score').color, find(p.clips, 'score'))
+      if (card) waveform(card, track, '#67dacc')
+    }
+  }
   if (changed) {
+    regionControl.cancel()
+    placing?.clear()
+    sourceView.close(false)
     const previous = p?.id === next.p.id ? p : undefined
+    const reordered =
+      previous &&
+      previous.tracks.length === state.p.tracks.length &&
+      previous.tracks.some((t, i) => t.id !== state.p.tracks[i].id)
     const preserve =
-      p &&
-      p.id === state.p.id &&
-      p.assets.length < state.p.assets.length &&
+      previous &&
+      (reordered || p.assets.length < state.p.assets.length) &&
       JSON.stringify(p.clips) === JSON.stringify(state.p.clips)
     pause()
     preview = null
     if (p && (p.id !== state.p.id || p.studio)) {
       for (const node of videoNodes.values()) node.remove()
       videoNodes.clear()
-      frame = p.id !== state.p.id ? 0 : Math.min(state.at ?? frame, state.p.frames - 1)
+      // Stay on the exact frame being adjusted. If an edit moved the clip
+      // away, follow its new position instead of jumping to its former in point.
+      const selected = state.p.clips.find((c) => c.id === saving?.id)
+      const nearby = state.p.clips.some(
+        (c) => state.changed?.includes(c.id) && overlap(c, frame, frame + 1)
+      )
+      const target =
+        selected && !overlap(selected, frame, frame + 1)
+          ? selected.at
+          : nearby
+            ? frame
+            : (state.at ?? frame)
+      frame = p.id !== state.p.id ? 0 : Math.min(preserve ? frame : target, state.p.frames - 1)
     }
+    if (p && p.id !== state.p.id) player.reset()
+    resetDraft()
     p = state.p
-    for (const id of ['addText', 'import', 'export', 'reset', 'plugin']) $(id).hidden = !!p.studio
+    for (const id of ['addText', 'import', 'reset', 'plugin']) $(id).hidden = !!p.studio
     $('switchProject').hidden = !desktop?.hasStudio || (p.studio && state.labAvailable === false)
     $('switchProject').textContent = p.studio ? '打开 Lab 编辑副本' : '返回 Studio 工程'
     $('stage').style.aspectRatio = p.width + '/' + p.height
@@ -1618,7 +2173,7 @@ async function load() {
     $('undo').title = '撤销 ⌘Z'
     $('renderStatus').hidden = true
     $('redo').disabled = !state.redo
-    framePick = undefined
+    if (!preserve || !reordered) framePick = regionPick = undefined
     if (!preserve) picks = keepId ? { [keepId]: null } : {}
     focus = undefined
     if (!first) focusEpoch++
@@ -1630,7 +2185,7 @@ async function load() {
     library(previous)
     draw(previous)
     inspector()
-    if (Object.keys(picks).length) sendFocus()
+    if (framePick !== undefined || Object.keys(picks).length) sendFocus()
   }
   if (preview && !state.pending.some((r) => r.id === preview.proposal)) {
     preview = null
@@ -1649,6 +2204,19 @@ async function act(b, selectId) {
   return result
 }
 const apply = (ops, label, id) => act({ action: 'apply', ops, label }, id)
+function revealClip(c) {
+  const block = [...$('grid').querySelectorAll('.clip')].find((el) => el.dataset.id === c.id)
+  if (!block) return
+  const view = $('scroll'),
+    scale = $('grid').querySelector('.ruler .lane')
+  const r = block.getBoundingClientRect(),
+    bounds = view.getBoundingClientRect()
+  const left = bounds.left + scale.offsetLeft,
+    top = bounds.top + scale.offsetHeight
+  if (r.left < left || r.left > bounds.right - 4) view.scrollLeft += r.left - left - 20
+  if (r.top < top) view.scrollTop += r.top - top - 4
+  else if (r.bottom > bounds.bottom) view.scrollTop += r.bottom - bounds.bottom + 4
+}
 async function add(op) {
   const prior = new Set(p.clips.map((c) => c.id))
   await apply(
@@ -1657,11 +2225,17 @@ async function add(op) {
   )
   const added = p.clips.find((c) => !prior.has(c.id))
   if (added) {
-    select({ [added.id]: null })
-    $('scroll').scrollTop = 0
+    select({ [added.id]: null }, added.at)
+    revealClip(added)
   }
 }
-const insert = (m) => add({ asset: m.id })
+const insert = (m) => {
+  const selected = sourceView.range(m.id)
+  return add({
+    asset: m.id,
+    ...(selected ? { frames: selected.frames, values: { from: selected.from } } : {}),
+  })
+}
 $('addText').onclick = safe(() =>
   add({
     name: '自定义文字',
@@ -1671,7 +2245,7 @@ $('addText').onclick = safe(() =>
   })
 )
 async function saveStudio(action, payload = {}, id, drop) {
-  if (saving || state.activity?.status === 'rendering') throw Error('正在保存，请稍候')
+  if (saving || state.activity?.status === 'saving') throw Error('正在保存，请稍候')
   const token = {
     project: p.id,
     version: p.version,
@@ -1684,7 +2258,7 @@ async function saveStudio(action, payload = {}, id, drop) {
   pause()
   try {
     showDrop()
-    if (action === 'manual') {
+    if (action === 'manual' && !['insert', 'reorder'].includes(payload.gesture?.type)) {
       const active = await serial
       if (
         !focus?.items.length ||
@@ -1695,8 +2269,31 @@ async function saveStudio(action, payload = {}, id, drop) {
         throw Error('选区已变化，请重新选择')
       payload = { ...payload, selectionId: active.selectionId }
     }
-    displayProgress({ status: 'rendering' })
-    await api('action', { action, project: token.project, version: token.version, ...payload })
+    displayProgress({ status: 'saving' })
+    const result = await api('action', {
+      action,
+      project: token.project,
+      version: token.version,
+      ...payload,
+    })
+    if (saving === token) await load()
+    // A progress poll can win the race to display this revision. Confirm the
+    // returned ID and version before publishing a new selection to the host.
+    if (
+      result?.inserted &&
+      p.id === token.project &&
+      p.version === result.version &&
+      focusEpoch === token.epoch + 1 &&
+      !saving &&
+      !draft?.dirty
+    ) {
+      const added = p.clips.find((c) => c.id === result.inserted)
+      if (added) {
+        select({ [added.id]: null }, added.at)
+        revealClip(added)
+      }
+    }
+    displayProgress(state.activity)
   } catch (e) {
     if (saving === token) {
       displayProgress({ status: 'error', error: e.message })
@@ -1725,31 +2322,40 @@ for (const k of ['undo', 'redo', 'reset'])
     }
     if (state[k]) await saveStudio(k)
   })
+let refreshingWave = false
 function displayProgress(info) {
   if (!p?.studio) return
-  // Render targets describe the queued edit, not a worker moving with the encoder.
+  if (info.version && info.version < p.version) return
+  if (info.version && info.version > p.version && draft?.stale) {
+    $('inspect').inert = false
+    $('stage').querySelector('.captionOverlay')?.removeAttribute('inert')
+    $('renderStatus').hidden = true
+    return
+  }
+  if (saving && info.status === 'ready') return
+  if (info.status === 'ready') showExport(info.export)
+  if (info.scoreReady && !refreshingWave && asset('score')?.waveUnavailable && !saving && !draft?.stale) {
+    refreshingWave = true
+    load()
+      .catch(() => {})
+      .finally(() => {
+        refreshingWave = false
+      })
+  }
   crew.update(
     (info.agents || []).filter((a) => a.track !== 'ruler'),
-    info.status === 'loading' || info.status === 'rendering'
+    info.status === 'loading'
   )
-  const actions = [
-    ...new Set(
-      (info.agents || []).filter((a) => !a.selectionId && a.track !== 'ruler').map((a) => a.actor)
-    ),
-  ]
-  const prefix = actions.length ? actions.slice(0, 2).join('、') + ' · ' : ''
   const el = $('renderStatus')
   const text =
-    info.status === 'rendering'
-      ? info.progress?.match(/导出 (\d+%)/)?.[1]
-        ? prefix + '渲染中 · ' + info.progress.match(/导出 (\d+%)/)[1]
-        : prefix + '渲染中…'
+    info.status === 'saving'
+      ? '保存中…'
       : info.status === 'loading'
         ? '更新预览…'
         : info.status === 'retry'
           ? '正在重连…'
           : info.status === 'error'
-            ? '未保存 · ' + (info.error || '渲染失败')
+            ? '未保存 · ' + (info.error || '保存失败')
             : ''
   el.textContent = text
   el.title = text
@@ -1760,7 +2366,7 @@ function displayProgress(info) {
     if (restore) draw()
   }
   state.activity = info
-  const busy = !!saving || ['rendering', 'loading', 'retry'].includes(info.status)
+  const busy = !!saving || ['saving', 'loading', 'retry'].includes(info.status)
   $('inspect').inert = busy
   $('stage').querySelector('.captionOverlay')?.toggleAttribute('inert', busy)
   for (const k of ['undo', 'redo']) $(k).disabled = busy || !state[k]
@@ -1782,7 +2388,45 @@ $('json').onclick = () => {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
+let lastJob
+function showExport(job) {
+  const b = $('export'),
+    link = $('download')
+  const busy = job?.status === 'exporting'
+  b.disabled = busy
+  b.lastChild.textContent = busy ? '导出 v' + job.version + ' · ' + job.progress + '%' : '导出视频'
+  b.title = busy ? '导出期间可继续编辑' : '完整渲染当前已保存版本'
+  link.hidden = job?.status !== 'complete'
+  if (!link.hidden) {
+    link.textContent = (desktop.local ? '下载' : '复制路径') + ' v' + job.version
+    link.title = job.path
+    link.onclick = safe(async () => {
+      if (desktop.local) {
+        const a = document.createElement('a')
+        a.href = 'download/' + job.id
+        a.download = job.path.split('/').pop()
+        a.click()
+      } else {
+        await navigator.clipboard.writeText(job.path)
+        toast('已复制成片路径')
+      }
+    })
+  }
+  if (lastJob?.id && lastJob.id === job?.id && lastJob.status === 'exporting' && !busy)
+    toast(
+      job.status === 'complete'
+        ? '已导出 v' + job.version + ' · CoCut 导出/' + job.path.split('/').pop()
+        : '导出失败 · ' + job.error
+    )
+  lastJob = job
+}
 $('export').onclick = safe(async () => {
+  if (p.studio) {
+    if (!allowEdit()) return
+    const job = await api('export', { project: p.id, version: p.version })
+    showExport(job)
+    return toast('正在导出 v' + job.version + '，可以继续编辑')
+  }
   if (preview) throw Error('请先应用或退出预览')
   const { name } = await api('export', { revision: p.revision })
   if (desktop) return toast('视频已导出到 runs/lab/' + name)
@@ -1847,7 +2491,7 @@ $('files').onchange = safe(async () => {
     await load()
     if (importType) await insert(m)
   }
-  toast(importType ? '已添加到时间线' : '导入成功，点素材右上角的 ＋ 上轨')
+  toast(importType ? '已添加到时间线' : '导入成功，可拖到时间线')
 })
 $('annotate').onclick = requestAnnotation
 function requestAnnotation() {
@@ -1864,14 +2508,27 @@ function requestAnnotation() {
   toast('未打开原生标注，可在对话中读取 CoCut Lab 选区')
 }
 $('details').onclick = () =>
-  make(dialog('选区信息'), 'pre', '', JSON.stringify(focus || selection(p, picks, framePick), null, 2))
+  make(
+    dialog('选区信息'),
+    'pre',
+    '',
+    JSON.stringify(focus || selection(p, picks, framePick, regionPick), null, 2)
+  )
 $('copy').onclick = safe(async () => {
   const data = await serial
   if ((!focus?.frame && !focus?.items.length) || data?.selectionId !== focus.selectionId)
     throw Error('请重新选择片段')
   const msg = data.frame
     ? [
-        'CoCut · 单帧 · ' + data.frame.time + ' · 帧号 ' + data.frame.at + ' · ' + data.rate + ' fps',
+        'CoCut · ' +
+          (data.frame.region ? '画面区域' : '单帧') +
+          ' · ' +
+          data.frame.time +
+          ' · 帧号 ' +
+          data.frame.at +
+          ' · ' +
+          data.rate +
+          ' fps',
         references(data)[0].text,
       ].join('\n')
     : [
@@ -1888,6 +2545,20 @@ $('copy').onclick = safe(async () => {
   }
 })
 window.onkeydown = (e) => {
+  if (regionControl.active) {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      regionControl.cancel()
+    }
+    return
+  }
+  if (placing) {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      placing.clear()
+    }
+    return
+  }
   if ($('grid').onpointermove) {
     if (e.key === 'Escape') {
       e.preventDefault()
@@ -1902,13 +2573,35 @@ window.onkeydown = (e) => {
     e.target.isContentEditable
   )
     return
+  if (sourceView.active) {
+    if (!e.metaKey && !e.ctrlKey && ['KeyI', 'KeyO', 'KeyX'].includes(e.code)) {
+      e.preventDefault()
+      const keys = e.altKey
+        ? { KeyI: 'clearIn', KeyO: 'clearOut' }
+        : { KeyI: 'in', KeyO: 'out', KeyX: 'clear' }
+      if (keys[e.code] && !e.repeat) sourceView.mark(keys[e.code])
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      return sourceView.close()
+    }
+    if (
+      e.code === 'KeyF' ||
+      e.code === 'KeyR' ||
+      e.code === 'KeyB' ||
+      e.key === 'Backspace' ||
+      e.key === 'Delete'
+    )
+      return
+  }
   if (e.code === 'KeyF' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
     e.preventDefault()
     pickCurrentFrame()
     return
   }
   if (
-    e.target.matches('input[type=range]') &&
+    e.target.matches('input[type=range]:not(#sourceSeek)') &&
     !(e.metaKey || e.ctrlKey || e.code === 'KeyR' || e.key === 'Escape')
   )
     return
@@ -1925,7 +2618,7 @@ window.onkeydown = (e) => {
   }
   if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
     e.preventDefault()
-    seek(frame + (e.key === 'ArrowLeft' ? -1 : 1))
+    stepFrame(e.key === 'ArrowLeft' ? -1 : 1)
   }
   if (!p) return
   const mod = e.ctrlKey || e.metaKey
@@ -1944,7 +2637,7 @@ window.onkeydown = (e) => {
   if (key) {
     e.preventDefault()
     if (!e.repeat) {
-      if (saving || state.activity?.status === 'rendering') return toast('正在保存，完成后即可继续编辑')
+      if (saving || state.activity?.status === 'saving') return toast('正在保存，完成后即可继续编辑')
       $(key).click()
     }
   }
@@ -1979,7 +2672,14 @@ if (modelContext?.registerTool) {
       },
       execute: async (args) => {
         try {
-          return { content: [{ type: 'text', text: JSON.stringify(await fn(args)) }] }
+          const data = await fn(args)
+          const content = [{ type: 'text', text: JSON.stringify(data) }]
+          if (name === 'cocut_lab_selection' && data.frame) {
+            const src = await frameImage
+            if (focus?.selectionId !== data.selectionId) throw Error('请在当前窗口重新选择片段')
+            if (src) content.push({ type: 'image', mimeType: 'image/jpeg', data: src.split(',')[1] })
+          }
+          return { content }
         } catch (e) {
           return { isError: true, content: [{ type: 'text', text: e.message }] }
         }

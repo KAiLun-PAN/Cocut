@@ -4,21 +4,24 @@ import { createCanvas } from '@napi-rs/canvas'
 import { encode, inspect } from '../lib/media.js'
 import { visible, textLayer } from './web/paint.js'
 import { fps, find } from './web/core.js'
-function* titles(p, labels) {
+// One pipe carries stacked RGBA strips. Consecutive text tracks share a
+// strip, but a picture between them requires two independent overlays.
+function* titles(p, groups) {
   const { width: w, height: h } = p,
     canvas = createCanvas(w, h),
     ctx = canvas.getContext('2d')
-  let previous, buf
+  const cache = groups.map(() => ({}))
   for (let i = 0; i < p.frames; i++) {
-    const active = labels.filter((c) => c.at <= i && c.at + c.frames > i)
-    const key = active.map((c) => c.id).join('/')
-    if (key !== previous) {
-      ctx.clearRect(0, 0, w, h)
-      for (const c of active) textLayer(ctx, c, w, h)
-      buf = Buffer.from(canvas.data())
-      previous = key
+    for (const [index, labels] of groups.entries()) {
+      const active = labels.filter((c) => c.at <= i && c.at + c.frames > i)
+      const key = JSON.stringify(active.map((c) => c.id))
+      if (key !== cache[index].key) {
+        ctx.clearRect(0, 0, w, h)
+        for (const c of active) textLayer(ctx, c, w, h)
+        cache[index] = { key, pixels: Buffer.from(canvas.data()) }
+      }
+      yield cache[index].pixels
     }
-    yield buf
   }
 }
 export async function render(p, root, dest) {
@@ -27,12 +30,20 @@ export async function render(p, root, dest) {
     duration = frames / F
   const args = ['-filter_complex_threads', 2],
     mix = [],
-    labels = []
+    groups = []
   const graph = [`color=black:s=${w}x${h}:r=${rate}:d=${duration},format=yuv420p[v0]`]
-  let n = 0,
+  let labels,
+    n = 0,
     last = 'v0'
   for (const c of visible(p)) {
     if (!c.asset) {
+      if (!labels) {
+        const index = groups.length
+        labels = []
+        groups.push(labels)
+        graph.push(`[${last}][text${index}]overlay=0:0:shortest=1[titled${index}]`)
+        last = 'titled' + index
+      }
       labels.push(c)
       continue
     }
@@ -45,6 +56,7 @@ export async function render(p, root, dest) {
     else args.push('-ss', c.from / F)
     args.push('-t', d, '-i', file)
     if (m.kind !== 'audio') {
+      labels = null
       const scale = c.scale ?? 1,
         x = c.x ?? 0.5,
         y = c.y ?? 0.5
@@ -65,11 +77,26 @@ export async function render(p, root, dest) {
     }
   }
   let input
-  if (labels.length) {
-    args.push('-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', w + 'x' + h, '-r', rate, '-i', 'pipe:0')
-    graph.push(`[${last}][${n}:v]overlay=0:0:shortest=1[final]`)
-    last = 'final'
-    input = Readable.from(titles(p, labels), { objectMode: false })
+  if (groups.length) {
+    args.push(
+      '-f',
+      'rawvideo',
+      '-pix_fmt',
+      'rgba',
+      '-s',
+      w + 'x' + h * groups.length,
+      '-r',
+      rate,
+      '-i',
+      'pipe:0'
+    )
+    if (groups.length === 1) graph.unshift(`[${n}:v]null[text0]`)
+    else
+      graph.unshift(
+        `[${n}:v]split=${groups.length}` + groups.map((_, i) => `[strip${i}]`).join(''),
+        ...groups.map((_, i) => `[strip${i}]crop=${w}:${h}:0:${i * h}[text${i}]`)
+      )
+    input = Readable.from(titles(p, groups), { objectMode: false })
   }
   if (mix.length)
     graph.push(

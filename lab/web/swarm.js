@@ -1,7 +1,9 @@
 // Full replay only. Use the classic clock, but resolve every edit against this
 // project's clips. The live view never samples background pointer paths.
-const duration = 15750
 export function assemblyPlan(p, rows, paths) {
+  // A single finished render has one pickup and one landing. Don't hold
+  // a short render in replay mode for the length of a full assembly.
+  const duration = p.videoResult && p.clips.length === 1 ? 3700 : 15750
   const clicks = []
   for (const [area, , , keys] of paths) {
     if (area !== 'timeline') continue

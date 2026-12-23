@@ -1,6 +1,11 @@
+#stage > canvas[data-live-track='sub'] {
+  width: 100%;
+  height: 100%;
+  inset: 0;
+}
 #stage > .captionOverlay {
   inset: 0;
-  z-index: 10001;
+  z-index: var(--caption-z, 10001);
   pointer-events: none;
 }
 .captionOverlay > canvas {

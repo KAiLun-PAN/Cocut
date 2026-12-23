@@ -1,6 +1,7 @@
 import { binding, studio, studioSelection } from './studio.js'
 import { ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { appHtml, registerEditor } from './editor.js'
+import { inVideoProject, launchVideo, videoRoute } from './video-result.js'
 import { z } from 'zod'
 import { references } from './web/references.js'
 import { rm, mkdir, stat } from 'node:fs/promises'
@@ -9,7 +10,8 @@ import { spawn } from 'node:child_process'
 import { setTimeout as wait } from 'node:timers/promises'
 import { request, root } from './bridge.js'
 
-const uri = 'ui://cocut-lab/panel-071.html'
+const uri = 'ui://cocut-lab/panel-090.html'
+export const resultUri = 'ui://cocut-lab/result-090.html'
 const mimeType = 'text/html;profile=mcp-app'
 const here = import.meta.dirname
 
@@ -62,33 +64,39 @@ export function registerLabPanel(mcp) {
     'CoCut Lab selection',
     new ResourceTemplate('cocut://projects/{project}/selection', { list: undefined }),
     { mimeType: 'application/json' },
-    async (url, { project }) => {
-      const s =
-        (await binding()) && project === (await studio()).p.id
-          ? await studioSelection()
-          : await request('selection')
-      if (s.project && s.project !== project) throw Error('工程不匹配')
-      return {
-        contents: [
-          {
-            uri: url.href,
-            mimeType: 'application/json',
-            text: JSON.stringify({
-              project,
-              selectionId: s.selectionId,
-              live: !!(s.frame || s.items.length),
-              references: references(s).map((b) => JSON.parse(b.text).cocut),
-            }),
-          },
-        ],
-      }
-    }
+    async (url, { project }) =>
+      inVideoProject(project, async () => {
+        const s =
+          (await binding()) && project === (await studio()).p.id
+            ? await studioSelection()
+            : await request('selection')
+        if (s.project && s.project !== project) throw Error('工程不匹配')
+        return {
+          contents: [
+            {
+              uri: url.href,
+              mimeType: 'application/json',
+              text: JSON.stringify({
+                project,
+                selectionId: s.selectionId,
+                live: !!(s.frame || s.items.length),
+                references: references(s).map((b) => JSON.parse(b.text).cocut),
+              }),
+            },
+          ],
+        }
+      })
   )
-  const launch = async () => {
+  const launch = async ({ path } = {}) => {
+    if (path) return launchVideo({ project: path.slice('/video/'.length) })
     const linked = await binding()
     if (!linked) await ensureLab()
     const { p } = linked ? await studio() : await request('state')
-    return { content: [{ type: 'text', text: 'CoCut Lab' }], structuredContent: { project: p.id } }
+    return {
+      content: [{ type: 'text', text: 'CoCut Lab' }],
+      structuredContent: { project: p.id },
+      _meta: { 'cocut/default': true },
+    }
   }
   for (const type of ['thread', 'global']) {
     mcp.registerTool(
@@ -96,9 +104,9 @@ export function registerLabPanel(mcp) {
       {
         title: 'CoCut Lab',
         description: 'Open the local CoCut Lab timeline with native selection references.',
-        inputSchema: {},
+        inputSchema: type === 'global' ? { path: videoRoute.optional() } : {},
         _meta: {
-          ui: { resourceUri: uri, ...(type === 'thread' ? { visibility: ['app'] } : {}) },
+          ui: type === 'thread' ? { resourceUri: uri, visibility: ['app'] } : { resourceUri: resultUri },
           'openai/ui': { entrypoints: [{ type }] },
         },
       },
@@ -131,7 +139,7 @@ export function registerLabPanel(mcp) {
         {
           uri: url.href,
           mimeType,
-          text: await appHtml(),
+          text: await appHtml(undefined, url.href === resultUri ? 'launch' : null),
           _meta: {
             ui: { csp: { resourceDomains: ['blob:'] } },
             'openai/ui': { availableDisplayModes: ['fullscreen'], preferredDisplayMode: 'fullscreen' },
@@ -141,13 +149,14 @@ export function registerLabPanel(mcp) {
     }
   }
   mcp.registerResource('CoCut Lab', uri, { mimeType }, view)
+  mcp.registerResource('CoCut Lab video', resultUri, { mimeType }, view)
   // A still-open client can retain the tool descriptor from a previous build.
   mcp.registerResource(
     'CoCut Lab cached entry',
     new ResourceTemplate('ui://cocut-lab/panel-{version}.html', { list: undefined }),
     { mimeType },
     async (url, { version }) => {
-      if (!/^(?:05[0-9]|06[0-9]|070)$/.test(version)) throw Error('请刷新插件列表')
+      if (!/^(?:05[0-9]|06[0-9]|070|071|080)$/.test(version)) throw Error('请刷新插件列表')
       return view(url)
     }
   )

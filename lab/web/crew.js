@@ -1,42 +1,6 @@
 import { assemblyPlan, swarmReplay, avoidInspector } from './swarm.js'
 
 const carryMs = 1020
-// A silent, independent playback surface leaves the editor's playhead untouched.
-function replayFilm(p) {
-  const stage = document.getElementById('stage')
-  const player = stage.querySelector('video')
-  if (!p.studio || !player?.paused) return
-  const opening = stage.animate([{ visibility: 'hidden' }, { visibility: 'hidden' }], { duration: 1570 })
-  const film = document.createElement('video')
-  film.className = 'crewFilm'
-  film.setAttribute('aria-hidden', 'true')
-  film.muted = true
-  film.playsInline = true
-  const start = () => {
-    if (!player.src || !player.isConnected) return
-    film.src = player.src
-    stage.append(film)
-    film.preload = 'auto'
-    if (!film.hidden) film.play().catch(() => film.remove())
-  }
-  film.hidden = true
-  const timer = setTimeout(() => {
-    film.hidden = false
-    if (film.src) film.play().catch(() => film.remove())
-  }, 1570)
-  if (player.src) start()
-  else player.addEventListener('loadedmetadata', start, { once: true })
-  return () => {
-    player.removeEventListener('loadedmetadata', start)
-    clearTimeout(timer)
-    opening.cancel()
-    film.pause()
-    film.removeAttribute('src')
-    film.load()
-    film.remove()
-  }
-}
-
 // The submitted IDs take precedence over synthetic pieces created when a range
 // is split. Undo merges those pieces, so retain just the previous inner range.
 export function updatePlan(prior, p, changed) {
@@ -506,7 +470,7 @@ export function crewOverlay(classic) {
     if (reduced.matches) return
     swarm = swarmReplay(plan, classic)
     if (!local) {
-      closeFilm = replayFilm(p)
+      closeFilm = classic.replayFilm?.(p)
       // The ruler marks assembly progress without moving the user's playhead.
       const head = document.getElementById('head')
       const clock = plan.clock.map(({ offset, fraction }) => ({

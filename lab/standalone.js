@@ -1,17 +1,21 @@
+import { startExport, studioProgress, download } from './export.js'
 // Direct Studio view for a browser without the desktop plugin. Only the
 // installed MCP App can attach context to the host's composer.
 import { createServer } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { appHtml } from './editor.js'
 import { studio, studioFocus, studioSelection } from './studio.js'
-import { studioStatus, commitStudio, submitManual } from './writeback.js'
+import { commitStudio, submitManual } from './writeback.js'
 import { still } from './still.js'
 import { cleanFrame } from './clean-frame.js'
-import { preview } from './preview.js'
+import { stat } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { basename } from 'node:path'
+import { preview, previewPath } from './preview.js'
 
 function createBrowser() {
   let stamp, active, picture, callbacks
-  const urls = new Map()
+
   async function json(route, data) {
     const res = await fetch(
       route,
@@ -22,23 +26,7 @@ function createBrowser() {
     return body
   }
   async function media(name) {
-    const path = 'media/' + stamp + '/' + encodeURIComponent(name) + '/'
-    if (!urls.has(path))
-      urls.set(
-        path,
-        (async () => {
-          const parts = []
-          for (let i = 0; ; i++) {
-            const c = await json(path + i)
-            parts.push(Uint8Array.from(atob(c.data), (v) => v.charCodeAt(0)))
-            if (i + 1 === c.count) return URL.createObjectURL(new Blob(parts, { type: c.mime }))
-          }
-        })().catch((e) => {
-          urls.delete(path)
-          throw e
-        })
-      )
-    return urls.get(path)
+    return 'stream/' + stamp.split('-v')[0] + '/' + encodeURIComponent(name)
   }
   async function api(route, body) {
     if (route === 'action' && body.action === 'focus') return json('focus', body)
@@ -46,20 +34,13 @@ function createBrowser() {
       const { action, ...args } = body
       return json(action, args)
     }
+    if (route === 'export') return json('export', body)
     if (route === 'still') return json('still/' + stamp + '/' + body.frame)
     if (route === 'frame') return json('frame/' + stamp + '/' + body.frame)
     if (route === 'selection') return json('selection')
     if (route !== 'state') throw Error('请在 Studio 里操作')
     const state = await json(route)
-    const prev = stamp
     stamp = state.stamp
-    if (prev && prev !== stamp)
-      try {
-        await media(state.p.render)
-      } catch (e) {
-        stamp = prev
-        throw e
-      }
     return state
   }
   function connectPanel(hooks) {
@@ -107,11 +88,43 @@ function createBrowser() {
       } catch {
         onStatus({ status: 'retry' })
       }
-      setTimeout(poll, document.hidden ? 2000 : 650)
+      setTimeout(poll, document.hidden ? 2000 : 180)
     }
-    setTimeout(poll, document.hidden ? 2000 : 650)
+    setTimeout(poll, document.hidden ? 2000 : 180)
   }
   return { api, media, connectPanel, start, local: true }
+}
+
+// Browser decoders seek independently on each track. Never buffer an entire
+// original in JS or issue a new URL for an unchanged asset on each edit.
+async function stream(req, res, { path, mime }) {
+  const { size } = await stat(path)
+  let start = 0,
+    end = size - 1
+  const range = req.headers.range
+  if (range) {
+    const m = /^bytes=(\d*)-(\d*)$/.exec(range)
+    if (m) {
+      start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]))
+      if (m[1] && m[2]) end = Math.min(end, Number(m[2]))
+    }
+    if (!m || start > end || start >= size) {
+      res.writeHead(416, { 'Content-Range': 'bytes */' + size })
+      return res.end()
+    }
+    res.setHeader('Content-Range', 'bytes ' + start + '-' + end + '/' + size)
+  }
+  res.writeHead(range ? 206 : 200, {
+    'Content-Type': mime,
+    'Content-Length': end - start + 1,
+    'Accept-Ranges': 'bytes',
+    'X-Content-Type-Options': 'nosniff',
+  })
+  if (req.method === 'HEAD' || !size) return res.end()
+  const source = createReadStream(path, { start, end })
+  res.once('close', () => source.destroy())
+  source.once('error', (e) => res.destroy(e))
+  source.pipe(res)
 }
 
 const prefix = '/' + randomBytes(18).toString('hex') + '/'
@@ -124,7 +137,7 @@ const server = createServer(async (req, res) => {
   }
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
   )
   res.setHeader('Referrer-Policy', 'no-referrer')
   res.setHeader('Cache-Control', 'no-store')
@@ -144,25 +157,33 @@ const server = createServer(async (req, res) => {
         if (data.length > 64000) throw Error('请求过长')
       }
       if (route === 'focus') return json(await studioFocus(JSON.parse(data)))
+      if (route === 'export') return json(await startExport(JSON.parse(data)))
       if (route === 'manual') return json(await submitManual(JSON.parse(data)))
       if (route === 'undo' || route === 'redo') return json(await commitStudio(JSON.parse(data), route))
     }
-    if (req.method !== 'GET') return json({}, 405)
+    if (req.method !== 'GET' && req.method !== 'HEAD') return json({}, 405)
     if (route === '') {
       const html = await appHtml(createBrowser)
       res.writeHead(200, { 'Content-Type': 'text/html;charset=utf-8' })
       return res.end(html)
     }
     if (route === 'selection') return json(await studioSelection())
-    if (route === 'status') return json(await studioStatus())
+    if (route === 'status') return json(await studioProgress())
     const ctx = await studio()
     const stamp = ctx.p.id + '-v' + ctx.p.version
     if (route === 'state') {
-      const activity = await studioStatus(ctx.p.id)
+      const activity = await studioProgress(ctx.p.id, ctx)
       const { at, changed, undo } = activity
       return json({ ...ctx.state, stamp, at, changed, undo, redo: activity.redo, activity })
     }
     const parts = route.split('/')
+    if (parts.length === 3 && parts[0] === 'stream' && parts[1] === ctx.p.id)
+      return await stream(req, res, await previewPath(decodeURIComponent(parts[2]), ctx))
+    if (parts.length === 2 && parts[0] === 'download') {
+      const path = await download(ctx, parts[1])
+      res.setHeader('Content-Disposition', 'attachment; filename="' + basename(path) + '"')
+      return await stream(req, res, { path, mime: 'video/mp4' })
+    }
     if (parts.length === 3 && parts[0] === 'still' && parts[1] === stamp && /^\d+$/.test(parts[2]))
       return json(await still(ctx, Number(parts[2])))
     if (parts.length === 3 && parts[0] === 'frame' && parts[1] === stamp)

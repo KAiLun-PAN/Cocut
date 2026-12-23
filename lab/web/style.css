@@ -8,7 +8,8 @@
   --hi: #c5b6ff;
   --side: clamp(207px, 21vw, 304px);
   --name: 138px;
-  --lane: clamp(32px, 4.4vh, 48px);
+  --base-lane: clamp(32px, 4.4vh, 48px);
+  --lane: var(--base-lane);
   font:
     13px -apple-system,
     BlinkMacSystemFont,
@@ -23,7 +24,7 @@
 body {
   margin: 0;
   display: grid;
-  grid-template-rows: 50px minmax(0, 1fr) min(40vh, calc(var(--lane) * 6 + 75px));
+  grid-template-rows: 50px minmax(0, 1fr) var(--timeline-height, min(40vh, calc(var(--lane) * 6 + 75px)));
   height: calc(100dvh - var(--composer-gap, 0px));
   overflow: hidden;
   min-width: 555px;
@@ -238,7 +239,15 @@ aside {
   width: 100%;
   height: 58%;
 }
-.cover:hover {
+.cover[aria-pressed='true'] {
+  border-color: var(--hi);
+  box-shadow: 0 0 0 1px var(--hi);
+}
+.cover[aria-pressed='true'] + label {
+  color: var(--hi);
+}
+.cover:hover,
+.cover:focus-visible {
   border-color: var(--hi);
 }
 .cover small {
@@ -274,15 +283,13 @@ aside {
   white-space: nowrap;
 }
 .asset label {
-  font-size: 12px;
+  cursor: pointer;
+  color: #bcbec8;
+  font-size: 11px;
   margin-top: 6px;
 }
 .asset em {
   display: none;
-}
-.asset label {
-  color: #bcbec8;
-  font-size: 11px;
 }
 @media (hover: hover) {
   .cover:not(:hover, :focus-within) button,
@@ -336,6 +343,189 @@ aside {
   min-height: 0;
 
   container-type: size;
+}
+#source {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100cqw;
+  height: 100cqh;
+}
+#sourceMedia {
+  display: grid;
+  place-items: center;
+  container-type: size;
+}
+#sourceMedia > audio {
+  display: none;
+}
+#source video,
+#source img {
+  display: block;
+  width: min(100cqw, var(--source-width, 100cqw));
+  max-height: 100cqh;
+  object-fit: contain;
+}
+#source [data-source-drag] {
+  cursor: grab;
+  -webkit-user-drag: none;
+  touch-action: none;
+}
+#source [data-source-drag]:active {
+  cursor: grabbing;
+}
+.sourceAudio {
+  width: 80cqw;
+  text-align: center;
+  color: var(--muted);
+}
+.sourceAudio canvas {
+  width: 100%;
+  height: min(160px, 36cqh);
+  margin-top: 18px;
+}
+#sourceTrim {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px 2px;
+  color: var(--muted);
+  font-size: 11px;
+  user-select: none;
+}
+#sourceTrim button {
+  gap: 5px;
+  padding: 2px 6px;
+  min-width: 22px;
+  min-height: 24px;
+  font-weight: 600;
+}
+#sourceTrim button span {
+  font-weight: 400;
+}
+#sourceTrim button[aria-pressed='true'] {
+  color: var(--hi);
+  background: #c5b6ff16;
+}
+#sourceTrim svg {
+  width: 13px;
+  height: 13px;
+}
+#sourceDuration {
+  color: var(--hi);
+  font:
+    11px ui-monospace,
+    monospace;
+  white-space: nowrap;
+}
+#sourceTrim:not(.marked) #sourceDuration {
+  color: var(--muted);
+}
+#sourceRail {
+  flex: 1;
+  min-width: 0;
+  margin: 0 7px;
+}
+#sourceSeek {
+  display: block;
+  width: 100%;
+  margin: 0;
+  height: 12px;
+  accent-color: var(--hi);
+  cursor: pointer;
+}
+#sourceBounds {
+  --start: 0%;
+  --end: 100%;
+  position: relative;
+  height: 14px;
+  margin: 1px 5px 0;
+  touch-action: none;
+}
+#sourceBounds::before,
+#sourceRange {
+  position: absolute;
+  inset: 2px 0;
+  border-radius: 2px;
+  background: #28282e;
+}
+#sourceBounds::before {
+  content: '';
+}
+#sourceRange {
+  left: var(--start);
+  right: calc(100% - var(--end));
+  background: #494950;
+  min-width: 1px;
+}
+#sourceTrim.marked #sourceRange {
+  background: #baa0fa63;
+}
+#sourceIn,
+#sourceOut {
+  position: absolute;
+  width: 12px;
+  inset-block: 0;
+  border-radius: 3px;
+  cursor: ew-resize;
+  background: #83838c;
+}
+#sourceIn {
+  right: calc(100% - var(--start));
+  border-radius: 4px 0 0 4px;
+}
+#sourceOut {
+  left: var(--end);
+  border-radius: 0 4px 4px 0;
+}
+#sourceBounds [role='slider']::after {
+  content: '';
+  position: absolute;
+  inset: 3px 5px;
+  background: #23232a;
+  border-radius: 1px;
+}
+#sourceTrim.marked [role='slider'],
+#sourceBounds [role='slider']:hover {
+  background: var(--hi);
+}
+#sourceBounds [role='slider']:focus-visible {
+  outline: 1px solid white;
+}
+#sourceBounds [role='slider'][aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.5;
+}
+@container (max-width: 430px) {
+  #sourceTrim {
+    padding-inline: 4px;
+    gap: 3px;
+  }
+  #sourceTrim button span {
+    display: none;
+  }
+  #sourceDuration {
+    font-size: 10px;
+  }
+}
+#sourceSeek::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--hi) var(--played), #47474e var(--played));
+}
+#sourceSeek::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--hi);
+  margin-top: -3.5px;
+}
+@supports selector(input::-webkit-slider-thumb) {
+  #sourceSeek {
+    appearance: none;
+    background: transparent;
+  }
 }
 #stage {
   isolation: isolate;
@@ -428,6 +618,7 @@ button.rangeTime:hover {
 .meta strong {
   font-weight: 500;
   color: #dcddea;
+  overflow-wrap: anywhere;
 }
 .meta strong.accent {
   color: var(--hi);
@@ -573,6 +764,7 @@ p {
 }
 #scroll {
   overflow: auto;
+  container-type: size;
   overflow-anchor: none;
   scrollbar-gutter: stable;
   position: relative;
@@ -583,6 +775,11 @@ p {
   position: relative;
   min-height: 100%;
   isolation: isolate;
+}
+/* Show more rows first, then use spare space for thumbnails and waveforms.
+   A temporary drop lane must never push the real rows under the pointer. */
+.customSplit #grid {
+  --lane: clamp(var(--base-lane), calc((100cqh - 30px) / var(--track-count, 1)), 88px);
 }
 .track {
   display: grid;
@@ -1278,6 +1475,7 @@ dialog .actions {
   accent-color: var(--hi);
 }
 .props .hint,
+#summary .hint,
 .clipInfo {
   font-size: 11px;
   color: var(--muted);
@@ -1297,7 +1495,19 @@ dialog .actions {
 }
 
 #stage {
-  cursor: pointer;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+#stage > .regionBox {
+  z-index: 10002;
+  border: 2px solid #ffeb85;
+  box-shadow:
+    0 0 0 1px #0007,
+    0 0 0 100vmax #0003;
+}
+#stage.drawingRegion > .regionBox {
+  border-style: dashed;
 }
 #pickFrame {
   gap: 5px;

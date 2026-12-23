@@ -6,6 +6,7 @@ import { createCanvas, Image } from '@napi-rs/canvas'
 import { createNative } from '../native.js'
 import { selection, restoreSelection } from '../web/core.js'
 import { references, annotationMetadata } from '../web/references.js'
+import { cropFrame } from '../web/region.js'
 
 const slot = 'openai/modelContext'
 const project = {
@@ -175,4 +176,24 @@ test('宿主拒图时保留原有文字坐标，不向宿主传本地 URL，连�
   await flush()
   assert.equal(text.sent[0].length, 1)
   assert.equal(text.sent[0][0].text, references(s)[0].text)
+})
+
+test('画面框选仅引用一张局部图，输入框可恢复同一帧的坐标', async () => {
+  const s = pick(4)
+  const region = { x: 0.25, y: 0.3, width: 0.5, height: 0.5 }
+  s.frame = selection(project, {}, 4, region).frame
+  const src = cropFrame(createCanvas(1, 1), createCanvas(640, 360), region)
+  const h = await host()
+  h.panel.send(s, src)
+  await flush()
+  const [chip, image] = h.sent[0]
+  const ref = JSON.parse(chip.text).cocut
+  assert.equal(chip._meta['openai/title'], '画面区域 · 00:00.160')
+  assert.ok(chip._meta['openai/thumbnail'].src)
+  assert.deepEqual(ref.region, s.frame.region)
+  assert.deepEqual(JSON.parse(annotationMetadata(s).region), s.frame.region)
+  assert.equal(image.data, src.split(',')[1])
+  assert.deepEqual(image.annotations.audience, ['assistant'])
+  const reopened = await host({ initial: { content: [chip, image] } })
+  assert.deepEqual(reopened.restored[0].refs[0].region, s.frame.region)
 })

@@ -30,7 +30,7 @@ export function eventPoint(p, e) {
   }
 }
 export async function recordedPoints(dir, p) {
-  const events = await readFile(join(dir, 'v' + p.version, 'events.json'), 'utf8')
+  const events = await readFile(join(dir, 'v' + (p.baseVersion ?? p.version), 'events.json'), 'utf8')
     .then(JSON.parse)
     .catch(() => [])
   const last = events.findLastIndex((e) => e.action === 'verified')

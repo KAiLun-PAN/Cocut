@@ -24,6 +24,7 @@
           popovertarget="log"
         ></button>
         <button id="more" title="更多" aria-label="更多" data-icon="more" popovertarget="menu"></button>
+        <button id="download" hidden></button>
         <button class="primary" id="export" data-icon="export">导出视频</button>
       </div>
       <div id="log" popover>
@@ -55,7 +56,38 @@
       </aside>
       <section class="viewer">
         <div id="monitor">
-          <div id="stage"><canvas id="titles"></canvas></div>
+          <div id="stage" title="单击引用整帧 · 拖动框选局部"><canvas id="titles"></canvas></div>
+          <div id="source" hidden>
+            <div id="sourceMedia"></div>
+            <div id="sourceTrim" role="group" aria-label="素材选段" hidden>
+              <button
+                id="sourceMarkIn"
+                title="标记入点 I · Alt+I 清除"
+                aria-label="标记入点"
+                aria-keyshortcuts="I"
+              >
+                I<span>入点</span>
+              </button>
+              <div id="sourceRail">
+                <input id="sourceSeek" type="range" aria-label="素材预览进度" min="0" value="0" hidden />
+                <div id="sourceBounds">
+                  <div id="sourceRange"></div>
+                  <div id="sourceIn" role="slider" tabindex="0" aria-label="调整素材入点"></div>
+                  <div id="sourceOut" role="slider" tabindex="0" aria-label="调整素材出点"></div>
+                </div>
+              </div>
+              <button
+                id="sourceMarkOut"
+                title="标记出点 O · Alt+O 清除"
+                aria-label="标记出点"
+                aria-keyshortcuts="O"
+              >
+                O<span>出点</span>
+              </button>
+              <output id="sourceDuration" aria-label="选段时长"></output>
+              <button id="sourceClear" data-icon="close" title="清除选段" aria-label="清除选段"></button>
+            </div>
+          </div>
         </div>
         <div class="transport">
           <div><span id="time"></span> <span id="total"></span></div>
@@ -67,7 +99,7 @@
           <div>
             <button
               id="pickFrame"
-              title="引用当前帧 F"
+              title="引用当前帧 F · 在画面上拖动框选局部"
               aria-label="引用当前帧"
               aria-keyshortcuts="F"
               aria-pressed="false"
@@ -97,6 +129,15 @@
       </aside>
     </main>
     <section class="timeline">
+      <div
+        id="timelineResize"
+        role="separator"
+        aria-label="调整时间线高度"
+        aria-orientation="horizontal"
+        aria-controls="scroll"
+        tabindex="0"
+        title="上下拖动调整时间线高度 · 双击复位"
+      ></div>
       <div class="row toolbar">
         <div class="actions">
           <button id="undo" data-icon="undo" title="撤销 ⌘Z"></button

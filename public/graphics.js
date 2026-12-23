@@ -1,7 +1,7 @@
 // Shared by Studio and the FFmpeg overlay stream. Layout units use the
 // shorter side of the frame. No asset-specific text or time codes live here.
 import { tools, ease, step, smooth, clamp, spring, family } from './painter.js'
-import { calendarNumber, keyPhrase, splitTitle } from './storyboard.js'
+import { calendarNumber, keyPhrase, layoutKinds, splitTitle } from './storyboard.js'
 
 const paper = '#faf7ed',
   ink = '#151517',
@@ -25,7 +25,11 @@ function near(items, t) {
 export function titleState(edit, t) {
   const board = edit?.storyboard
   if (!board) return {}
-  const m = near(board.scenes, t),
+  // A title covered by the primary shot must not suppress matching text on
+  // a subtitle track that is still in front of the shot.
+  const order = edit.trackOrder
+  const primary = order?.indexOf('v1') ?? -1
+  const m = primary >= 0 && order.indexOf('title') > primary ? null : near(board.scenes, t),
     scene = m && t < (m.solidUntil ?? m.end) ? m : null
   const row = near(edit.captions, t)
   const cue = board.style !== 'plain' && row && t < row.end + (row.exact ? 0 : 0.09) ? row : null
@@ -63,9 +67,23 @@ export function captionLayout(ctx, text, width, height, x, y) {
   }
 }
 
-export function drawTitles(c, t, width, height, edit, state = titleState(edit, t), onText) {
+// The two planes share the same state. Splitting them for track reordering
+// must not reintroduce subtitle text already printed on the title card.
+const normalized = (value) => value?.replace(/[\p{P}\s]/gu, '')
+function repeatsTitle(cue, scene) {
+  if (!scene) return false
+  const { title, lines, kind } = scene
+  if (kind === 'speaker' || kind === 'metric' || !layoutKinds.includes(kind)) return false
+  const text = normalized(cue.text)
+  if (kind === 'switch' || kind === 'stamp') return normalized(lines[0] || title) === text
+  return [title, ...lines, lines.join('')].some((x) => normalized(x) === text)
+}
+
+export function drawTitles(c, t, width, height, edit, state = titleState(edit, t), onText, layer) {
   const { cue, scene: m } = state
-  if (!cue && !m) return
+  const showTitle = m && layer !== 'sub'
+  const showCaption = cue && layer !== 'title' && !repeatsTitle(cue, m)
+  if (!showTitle && !showCaption) return
   let source = m?.cue
   const { box, circle, rule, label, transform, reveal, hole, caption } = tools(
     c,
@@ -121,9 +139,8 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
     rule(x + len, y, x + len - 24, y - 22, color, 7)
     rule(x + len, y, x + len - 24, y + 22, color, 7)
   }
-  let redundant = false
   const studio = edit.storyboard?.style === 'studio'
-  if (m) {
+  if (showTitle) {
     const { title, lines, kind, highlight } = m
     const d = m.end - m.start,
       u = clamp(t - m.start, 0, d),
@@ -133,9 +150,6 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
       exit = m.solidUntil == null ? smooth(u, d - 0.105, d) : 0,
       opacity = Math.min(m.solidFrom == null ? a * 1.65 : 1, 1 - exit)
     const bottom = H * (portrait ? 0.65 : 0.67)
-    const normalized = (value) => value?.replace(/[\p{P}\s]/gu, '')
-    const sameText =
-      cue && [title, ...lines, lines.join('')].some((x) => normalized(x) === normalized(cue.text))
     const two = splitTitle(title, portrait ? 8 : 12)
     const spread = two.length === 1 ? 0 : 1
     const plate = (text, x, y, size, max = span, angle = -0.03, col = yellow, fg = ink) => {
@@ -157,7 +171,6 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
         shadow(() => bold(words[0], cx, y - 111, 99, paper, span - 40))
         plate(words[1], cx, y + 15, 107, span, -0.026)
       } else plate(words[0], cx, y, 92, span, -0.029)
-      redundant = sameText
     } else if (kind === 'metric') {
       const match = calendarNumber(title)
       if (match) {
@@ -247,7 +260,6 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
       }
       rule(left, y + h * 0.75, right, y + h * 0.75, '#ffffff36', 4)
       rule(left, y + h * 0.75, left + span * frac, y + h * 0.75, yellow, 5)
-      redundant = sameText || cue?.text === m.title
     } else if (kind === 'checklist') {
       panel()
       const stride = portrait ? 211 : 160,
@@ -289,7 +301,6 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
           ease(tm, 0, 0.12)
         )
       }
-      redundant = sameText
     } else if (kind === 'flow') {
       panel(paper)
       const n = lines.length
@@ -338,7 +349,6 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
           ease(tm, 0, 0.11)
         )
       }
-      redundant = sameText
     } else if (kind === 'duo') {
       panel()
       const stride = portrait ? 324 : 218,
@@ -376,7 +386,6 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
           ease(tm, 0, 0.12)
         )
       }
-      redundant = sameText
     } else if (kind === 'switch') {
       panel(paper)
       const text = lines[0] || title,
@@ -422,7 +431,6 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
           1 - smooth(u, delay + 0.15, delay + 0.38)
         )
       })
-      redundant = cue && normalized(cue.text) === normalized(text)
     } else if (kind === 'stamp') {
       darken(H * 0.4, H, 0.93)
       const y = bottom - 30,
@@ -452,7 +460,6 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
           )
         } else if (p > 0) box(-w * 0.42, 69, w * 0.84 * p, 13, '#d84237', 3)
       })
-      redundant = cue && normalized(cue.text) === normalized(lines[0] || title)
     } else if (kind === 'steps') {
       panel()
       const count = lines.length
@@ -480,7 +487,6 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
           ease(tm, 0, 0.11)
         )
       }
-      redundant = sameText
     } else if (kind === 'compare') {
       panel()
       const y = cy - (portrait ? 48 : 23),
@@ -506,7 +512,6 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
         )
       }
       transform(cx, y, Math.PI / 2, 1, () => arrow(-33, 0, 66, paper))
-      redundant = sameText
     } else if (kind === 'question') {
       panel()
       const y = cy - 43
@@ -537,7 +542,6 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
           )
         )
       }
-      redundant = sameText
     } else if (kind === 'quote') {
       panel(paper)
       const y = cy - (portrait ? 60 : 42)
@@ -555,7 +559,6 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
       })
       rule(left, y + offset + 124, right, y + offset + 124, '#171718', 4)
       arrow(right - 104, y + offset + 177, 96, ink)
-      redundant = sameText
     } else if (kind === 'punch') {
       darken(0, H, 0.97)
       const y = portrait ? H * 0.62 : H * 0.55,
@@ -565,11 +568,10 @@ export function drawTitles(c, t, width, height, edit, state = titleState(edit, t
         if (i === two.length - 1) plate(text, cx, yy + 32 * (1 - pop), 93, span, -0.023)
         else shadow(() => bold(text, cx, yy, 91, paper))
       })
-      redundant = sameText
     }
     c.restore()
   }
-  if (cue && !redundant) {
+  if (showCaption) {
     source = cue.id
     const text = cue.text
     const key =

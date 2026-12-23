@@ -5,7 +5,7 @@ import { fps } from './web/core.js'
 
 // Use the same camera and overlay filters as export. Seek individual inputs so
 // moving a caption near the end never requires decoding the whole timeline.
-export async function cleanFrame({ p, files }, frame) {
+export async function cleanFrame({ p, files, edit = p.edit }, frame, { captions = false } = {}) {
   if (!Number.isSafeInteger(frame) || frame < 0 || frame >= p.frames) throw Error('预览帧超出时间线')
   if (!/^\d+(?:\/\d+)?$/.test(p.rate)) throw Error('无效帧率')
   const meta = { width: p.width, height: p.height, fps: fps(p.rate), audio: false }
@@ -35,9 +35,11 @@ export async function cleanFrame({ p, files }, frame) {
     frames: 1,
     spans: [{ at: 0, from: 0, to: 1 }],
     layers,
-    storyboard: { shots: zoom > 1 ? [{ at: 0, frames: 1, zoom }] : [] },
+    captions: edit?.captions || [],
+    trackOrder: edit?.trackOrder ?? p.trackOrder,
+    storyboard: { scenes: [], ...edit?.storyboard, shots: zoom > 1 ? [{ at: 0, frames: 1, zoom }] : [] },
   }
-  const mix = layerGraph(filters(plan, meta), plan, meta, library)
+  const mix = layerGraph(filters(plan, meta), plan, meta, library, { frame, captions })
   const edge = Math.min(960, Math.max(p.width, p.height))
   const size = `scale=${edge}:${edge}:force_original_aspect_ratio=decrease:force_divisible_by=2`
   const graph = `${mix.graph};${mix.video}${size}[out]`
@@ -48,7 +50,7 @@ export async function cleanFrame({ p, files }, frame) {
       '-threads',
       2,
       '-ss',
-      offset(primary) / meta.fps,
+      Math.max(0, offset(primary) - 0.25) / meta.fps,
       '-t',
       3 / meta.fps,
       '-i',
@@ -69,7 +71,7 @@ export async function cleanFrame({ p, files }, frame) {
       'mjpeg',
       'pipe:1',
     ],
-    { data: (chunk) => parts.push(chunk), timeout: 10000 }
+    { input: mix.input, data: (chunk) => parts.push(chunk), timeout: 10000 }
   )
   if (!parts.length) throw Error('没有可用的预览帧')
   return { src: 'data:image/jpeg;base64,' + Buffer.concat(parts).toString('base64') }

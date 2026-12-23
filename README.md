@@ -12,7 +12,7 @@
 
 点预览或按 **F**，把单帧画面和时间码引用到对话。双指捏合缩放时间轴，拖片段两端裁剪，拖字幕调整全片位置。AI 改动前会核对当前版本。协作回放从空轨开始，后续更新只标记有改动的部分。支持的原生面板可附上图像，其他客户端可以读取时间点。
 
-> 请按 https://github.com/KAiLun-PAN/Cocut/blob/v0.16.0/INSTALL.md#cocut-lab 安装或更新 CoCut Lab，在当前对话打开剪辑台，保留已有工程，首次使用就加载内置样片。
+> 请按 https://github.com/KAiLun-PAN/Cocut/blob/main/INSTALL.md#cocut-lab 安装或升级最新版 CoCut Lab，保留已有工程，启用自动更新和视频结果入口，打开剪辑台。
 
 [安装说明](INSTALL.md#cocut-lab) · [操作与快捷键](lab/README.md)
 
@@ -20,7 +20,7 @@
 
 先打开一个只放剪辑素材的项目，把下面这句话发给本机 Agent 即可。支持 Codex、Claude Code、新版 OpenClaw 和其他本机 stdio MCP 客户端。
 
-> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.16.0/INSTALL.md 给这个 Agent 安装可剪，只接当前项目。支持时打开当前对话的可剪面板，用自带样片验证框选片段和画面截图。
+> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.17.0/INSTALL.md 给这个 Agent 安装可剪，只接当前项目。支持时打开当前对话的可剪面板，用自带样片验证框选片段和画面截图。
 
 [安装与撤销](INSTALL.md) · [15 秒四项选区试剪对照](https://github.com/KAiLun-PAN/Cocut/releases/download/v0.13.0/Cocut-0.13.0-selection.mp4)
 

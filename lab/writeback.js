@@ -1,21 +1,22 @@
-// Studio owns rendering and version creation. The panel never writes over project files.
-import { gesture, manualOptions, historyStep } from './manual.js'
-import { activeReports, editTargets, renderActivity } from './activity.js'
-import { spawn } from 'node:child_process'
+// A Lab save advances the editable plan only. Encoding and verification are
+// separate operations and never block selection or history navigation.
+import { checkInsert, gesture, manualOptions, historyStep } from './manual.js'
+import { prepareInsertAsset } from './insert-asset.js'
+import { activeReports, editTargets } from './activity.js'
 import { randomUUID, createHash } from 'node:crypto'
-import { readFile, mkdir, rename, rm, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { setTimeout as wait } from 'node:timers/promises'
+import { readFile, writeFile, mkdir, mkdtemp, rename, rm, stat, lstat } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { isDeepStrictEqual as equal } from 'node:util'
 import { z } from 'zod'
-import { studioRecord } from '../lib/studio-link.mjs'
+import { plan } from '../lib/edit.js'
+import { trackOrder } from '../lib/track-order.js'
 import { editSchema, cueArt } from '../lib/options.js'
-import { primaryOf, adjustLayers } from '../public/multitrack.js'
+import { primaryOf, adjustLayers, resolveLayers } from '../public/multitrack.js'
 import { editSubtitle, retimeSubtitles } from '../public/changes.js'
-import { studio, studioSelection, save } from './studio.js'
+import { studio, studioSelection } from './studio.js'
 
 const read = async (file) => JSON.parse(await readFile(file, 'utf8'))
-const fingerprint = (options) =>
+export const fingerprint = (options) =>
   createHash('sha256')
     .update(JSON.stringify(editSchema.parse(options)))
     .digest('hex')
@@ -149,106 +150,43 @@ export function scopedOptions(s, selected, edits) {
     retimeSubtitles(options, s.edit, options.primary)
   return editSchema.parse(options)
 }
-async function request(dir, id, route = 'state', data, brief = false) {
-  const { url } = await studioRecord(dirname(dir))
-  const res = await fetch(
-    new URL(route + '?id=' + encodeURIComponent(id) + (brief ? '&brief=1' : ''), url),
-    {
-      redirect: 'error',
-      signal: AbortSignal.timeout(12000),
-      ...(data
-        ? {
-            method: 'POST',
-            headers: { 'X-Cocut': '1', 'Content-Type': 'application/json' },
-            body: JSON.stringify(data),
-          }
-        : {}),
-    }
-  )
-  const value = await res.json()
-  if (!res.ok) throw Error(value.error || 'Studio 请求失败')
-  return value
-}
-const offline = (e) => e.code === 'ENOENT' || e.cause?.code === 'ECONNREFUSED'
-async function connected(ctx, start) {
-  const { dir, p } = ctx
-  try {
-    return await request(dir, p.id, 'state', undefined, !start)
-  } catch (e) {
-    if (!offline(e)) throw e
-    if (!start) return null
-  }
-  const child = spawn(
-    process.execPath,
-    [
-      join(import.meta.dirname, '../bin/cocut.js'),
-      'studio',
-      '--root',
-      dirname(dirname(dir)),
-      '--out',
-      dirname(dir),
-      '--resume',
-      p.id,
-    ],
-    { detached: true, stdio: 'ignore', env: { ...process.env, COCUT_LAB_PANEL: '1' } }
-  )
-  child.unref()
-  for (let i = 0; i < 120; i++) {
-    await wait(150)
-    try {
-      const s = await request(dir, p.id)
-      if (s.status !== 'working') return s
-    } catch (e) {
-      if (!offline(e)) throw e
-    }
-    if (child.exitCode !== null) break
-  }
-  throw Error('无法恢复当前 Studio 工程')
-}
-async function receipt(ctx) {
+// Older lab builds stored receipts in a separate per-version cache.
+// Never let a stale cache entry supersede the immutable version's receipt.
+async function receipt(ctx, version = ctx.p.version) {
   const { cache, dir, p } = ctx
+  if (!Number.isSafeInteger(version) || version < 1 || version > p.version) return
+  const name = 'v' + version
   try {
-    const change = await read(join(cache, 'change.json'))
+    const change = await read(join(dir, name, 'change.json')).catch((e) => {
+      if (e.code !== 'ENOENT') throw e
+      return read(join(dirname(cache), name, 'change.json'))
+    })
     if (
       change.project === p.id &&
-      change.version === p.version &&
-      change.previous === p.version - 1 &&
-      change.fingerprint === fingerprint(await read(join(dir, 'v' + p.version, 'options.json')))
+      change.version === version &&
+      change.previous === version - 1 &&
+      change.fingerprint === fingerprint(await read(join(dir, name, 'options.json')))
     )
       return change
   } catch (e) {
     if (e.code !== 'ENOENT') throw e
   }
 }
-export async function studioStatus(project) {
-  const ctx = await studio(),
-    { p } = ctx
+
+export async function studioStatus(project, snapshot) {
+  const ctx = snapshot ?? (await studio())
+  const { p } = ctx
   if (project && project !== p.id) throw Error('工程已切换')
-  const s = await connected(ctx, false)
-  const change = await receipt(ctx)
-  const busy = s?.status === 'working'
-  const last = busy ? s.events?.at(-1) : null
-  const progress = last?.action === 'render' ? last.label : undefined
-  const agents = await activeReports(ctx)
-  if (busy) {
-    const pending =
-      s.renderToken &&
-      (await read(join(dirname(ctx.cache), 'v' + (p.version + 1), 'change.json')).catch(() => null))
-    const tracked =
-      pending &&
-      pending.token === s.renderToken &&
-      pending.project === p.id &&
-      pending.previous === p.version
-    agents.unshift(...renderActivity(p, last, tracked ? pending.targets : []))
-  }
+  const [change, agents] = await Promise.all([receipt(ctx), activeReports(ctx)])
   return {
     project: p.id,
     version: p.version,
     stamp: p.id + '-v' + p.version,
-    status: busy ? 'rendering' : s?.status === 'error' ? 'error' : 'ready',
-    progress,
+    status: 'ready',
+    draft: !!p.draft,
+    baseVersion: p.baseVersion ?? p.version,
     agents,
-    error: s?.error || undefined,
+    targets: change?.targets,
     undo: !!(change?.past?.length ?? (change && !change.undo)),
     redo: !!(change?.future?.length ?? change?.undo),
     direction: change?.direction,
@@ -257,6 +195,7 @@ export async function studioStatus(project) {
     changed: change?.changed,
   }
 }
+
 async function verifySelection(args) {
   const selected = await studioSelection()
   if (
@@ -304,106 +243,230 @@ export function checkPlan(s, after, selected, edits) {
   if (!equal(unrelated(s.edit), unrelated(after))) throw Error('修改会改变其他图文，已停止')
 }
 
-const direct = z.object({ ...base, selectionId: z.string().uuid(), gesture }).strict()
+const direct = z.object({ ...base, selectionId: z.string().uuid().optional(), gesture }).strict()
 export const submitManual = (input) => commitStudio(input, 'manual')
+// Library snapshots call older asset versions "history". On disk the same
+// versions are stored under "revisions". Keep pinned revisions on every save.
+function resolvePlan(analysis, library, options) {
+  const next = plan(analysis, options)
+  if (next.layers) {
+    const assets = library.items.map((item) => ({ ...item, history: item.revisions ?? item.history }))
+    next.layers = resolveLayers(next.layers, assets, next.frames, analysis.meta.fps)
+    options.layers = next.layers
+  }
+  // Compare the same JSON representation that readers and future edits see.
+  return JSON.parse(JSON.stringify(next))
+}
+
+const changedOnDisk = () => Error('工程已变化，请重新读取最新版本')
+async function generation(files) {
+  return Promise.all(
+    files.map(async (path) => {
+      const info = await stat(path, { bigint: true })
+      return [info.ino, info.size, info.mtimeNs, info.ctimeNs]
+    })
+  )
+}
+
+async function persist(ctx, snapshot, check, manifest, options, edit, change) {
+  const { dir } = ctx
+  const target = join(dir, 'v' + change.version)
+  const stage = await mkdtemp(join(dir, '.draft-'))
+  const folder = join(stage, 'version')
+  const put = (file, data) => writeFile(file, JSON.stringify(data), { mode: 0o600, flag: 'wx' })
+  try {
+    await mkdir(folder)
+    for (const [name, data] of Object.entries({ edit, options, change }))
+      await put(join(folder, name + '.json'), data)
+    await put(join(stage, 'project.json'), manifest)
+    // All writers, even old Studio processes, compete for the same vN.
+    // A non-empty version directory cannot be replaced by rename.
+    const existing = await lstat(target).catch((e) => {
+      if (e.code !== 'ENOENT') throw e
+    })
+    if (existing) throw changedOnDisk()
+    await check()
+    if (!equal(snapshot.before, await generation(snapshot.files))) throw changedOnDisk()
+    try {
+      await rename(folder, target)
+    } catch (e) {
+      if (['EEXIST', 'ENOTEMPTY'].includes(e.code)) throw changedOnDisk()
+      throw e
+    }
+    try {
+      // The manifest is the only publication point. Until the rename, all
+      // readers continue to see the complete prior version.
+      await rename(join(stage, 'project.json'), join(dir, 'project.json'))
+    } catch (e) {
+      await rename(target, folder)
+      throw e
+    }
+  } finally {
+    await rm(stage, { recursive: true, force: true, maxRetries: 3 })
+  }
+}
+
 export async function commitStudio(input, mode = 'ai') {
   const direction = mode === true || mode === 'undo' ? 'undo' : mode === 'redo' ? 'redo' : undefined
   const manual = mode === 'manual'
   const args = (direction ? versionSchema : manual && input.gesture ? direct : editInput).parse(input)
   const ctx = await studio(),
-    { dir, p, cache } = ctx
+    { dir, p } = ctx
   if (args.project !== p.id || args.version !== p.version) throw Error('工程或版本已变化，请重新选择')
-  const lock = join(cache, 'writing')
-  await mkdir(cache, { recursive: true })
-  try {
-    await mkdir(lock)
-  } catch (e) {
-    if (e.code === 'EEXIST') throw Error('已有修改正在提交')
-    throw e
+  const currentDir = join(dir, 'v' + p.version)
+  const files = [
+    join(dir, 'project.json'),
+    join(currentDir, 'options.json'),
+    join(currentDir, 'edit.json'),
+    join(dir, 'analysis.json'),
+    join(dir, 'library.json'),
+  ]
+  const before = await generation(files)
+  const [manifest, published, edit, analysis, library] = await Promise.all(files.map(read))
+  if (manifest.version !== p.version || (ctx.edit && !equal(ctx.edit, edit))) throw changedOnDisk()
+  const source = await stat(join(dirname(dirname(dir)), basename(manifest.path)))
+  if (source.size !== manifest.size || (manifest.mtime != null && source.mtimeMs !== manifest.mtime))
+    throw Error('原片已变化，请重新分析')
+  const insert = args.gesture?.type === 'insert' ? args.gesture : null
+  const reorder = args.gesture?.type === 'reorder'
+  const selected = direction || insert || reorder ? null : await verifySelection(args)
+  const current = await receipt(ctx)
+  if (manifest.draft && !current) throw Error('草稿版本记录不完整，请重新核对工程')
+  const baseVersion = manifest.draft ? manifest.baseVersion : p.version
+  if (!Number.isSafeInteger(baseVersion) || baseVersion < 1 || baseVersion > p.version)
+    throw changedOnDisk()
+  const version = p.version + 1
+  const { past, future, step } = historyStep(current, direction, version)
+  const previous = step && (await receipt(ctx, step))
+  if (direction && !previous) throw Error('历史版本不一致，请刷新工程')
+  const author = direction ? previous.author || 'ai' : manual ? 'user' : 'ai'
+  const s = { ...ctx, published, edit, analysis, library }
+  let inserted
+  if (insert) {
+    if (!equal(ctx.library, library) || !equal(ctx.analysis, analysis)) throw changedOnDisk()
+    inserted = 'clip-' + randomUUID()
+    if (insert.track !== 'v1' && ['main', 'score'].includes(insert.asset)) {
+      checkInsert(s, insert)
+      s.p = { ...p, assets: p.assets.slice() }
+      args.gesture = await prepareInsertAsset(s, insert)
+      // A virtual source is pinned as a real library revision. This is the
+      // only submitted document allowed to change before the draft commits.
+      const after = await generation(files)
+      if (!equal(before.slice(0, -1), after.slice(0, -1))) throw changedOnDisk()
+      before[before.length - 1] = after.at(-1)
+      s.library = await read(files.at(-1))
+    }
+    // A bin entry may go offline without changing the cached project JSON.
+    // Pin its identity through publication, including newly imported media.
+    const asset = checkInsert(s, args.gesture)
+    const path =
+      s.files.get(asset.file)?.src ??
+      s.library.items.find((item) => item.id === asset.studioId && item.revision === asset.revision)?.path
+    if (!path) throw Error('素材已离线，请刷新素材区')
+    const [sourceVersion] = await generation([path]).catch((e) => {
+      if (e.code === 'ENOENT') throw Error('素材已离线，请刷新素材区')
+      throw e
+    })
+    files.push(path)
+    before.push(sourceVersion)
   }
-  try {
-    const selected = direction ? null : await verifySelection(args)
-    const current = await receipt(ctx)
-    const version = p.version + 1
-    const { past, future, step } = historyStep(current, direction, version)
-    const previous =
-      step &&
-      (await receipt({ ...ctx, cache: join(dirname(cache), 'v' + step), p: { ...p, version: step } }))
-    if (direction && !previous) throw Error('历史版本不一致，请刷新工程')
-    const author = direction ? previous.author || 'ai' : manual ? 'user' : 'ai'
-    const s = await connected(ctx, true)
-    if (
-      s.id !== p.id ||
-      s.version !== p.version ||
-      s.status === 'working' ||
-      !s.published ||
-      s.pending?.length
-    )
-      throw Error('Studio 正忙、版本不一致或有待处理的提案')
-    if (fingerprint(s.published) !== fingerprint(await read(join(dir, 'v' + p.version, 'options.json'))))
-      throw Error('当前工程已变化，请重新读取最新版本')
-    const restore = direction && (direction === 'undo' ? previous.previous : previous.version)
-    const options = restore
-      ? await read(join(dir, 'v' + restore, 'options.json'))
-      : args.gesture
-        ? manualOptions(s, selected, args.gesture)
-        : scopedOptions(s, selected, args.edits)
-    const body = { options, version: s.version, revision: s.revision }
-    const plan = await request(dir, p.id, 'preview', body)
-    if (!direction && !args.gesture) checkPlan(s, plan, selected, args.edits)
-    if (args.gesture && equal(s.edit, plan)) throw Error('片段未变化')
-    const edits = args.gesture ? [{ id: selected.items[0].clip, values: {} }] : args.edits
-    const changed = direction ? previous.changed : edits.map((e) => e.id)
-    const at = direction
+  const restore = direction && (direction === 'undo' ? previous.previous : previous.version)
+  const options = restore
+    ? editSchema.parse(await read(join(dir, 'v' + restore, 'options.json')))
+    : args.gesture
+      ? manualOptions(s, selected, args.gesture, inserted)
+      : scopedOptions(s, selected, args.edits)
+  // Changing stacking order is a metadata operation. Preserve every frame,
+  // placement and cue verbatim, including plans made by older Studio builds.
+  const orderOnly = reorder || previous?.action === 'reorder'
+  const next = orderOnly ? { ...edit } : resolvePlan(analysis, s.library, options)
+  if (orderOnly) {
+    if (options.trackOrder) next.trackOrder = options.trackOrder
+    else delete next.trackOrder
+  }
+  if (!direction && !args.gesture) checkPlan(s, next, selected, args.edits)
+  if (args.gesture && equal(edit, next)) throw Error('片段未变化')
+  const edits = reorder
+    ? []
+    : args.gesture
+      ? [{ id: inserted ?? selected.items[0].clip, values: {} }]
+      : args.edits
+  const changed = direction ? previous.changed : edits.map((e) => e.id)
+  const at = orderOnly
+    ? undefined
+    : direction
       ? previous.at
       : (args.gesture?.at ??
         Math.min(...selected.items.filter((i) => changed.includes(i.clip)).map((i) => i.timeline.start)))
-    if (edits?.some((e) => e.values.all)) {
-      for (const [index, c] of plan.captions.entries()) {
-        const id = 'caption-' + index
-        if (!equal(s.edit.captions[index], c) && !changed.includes(id)) changed.push(id)
-      }
+  if (edits?.some((e) => e.values.all)) {
+    for (const [index, c] of next.captions.entries()) {
+      const id = 'caption-' + index
+      if (!equal(edit.captions[index], c) && !changed.includes(id)) changed.push(id)
     }
-    const targets = editTargets(p, selected, edits, previous)
-    const change = {
-      token: randomUUID(),
-      past,
-      future,
-      author,
-      direction,
-      targets:
-        direction || manual
-          ? targets.map((t) => ({
-              ...t,
-              actor: direction === 'undo' ? '撤销' : direction === 'redo' ? '重做' : '手动编辑',
-              label: '',
-            }))
-          : targets,
-      project: p.id,
-      version,
-      previous: s.version,
-      at,
-      changed,
-      undo: direction === 'undo',
-      fingerprint: fingerprint({ ...options, ...(plan.layers ? { layers: plan.layers } : {}) }),
-    }
-    if (!direction) await verifySelection(args)
+  }
+  const targets = insert
+    ? [
+        {
+          clip: inserted,
+          track: insert.track,
+          at,
+          start: at,
+          end: at + insert.frames,
+          operation: 'place',
+          pickup: insert.asset,
+        },
+      ]
+    : editTargets(p, selected, edits, previous)
+  const change = {
+    token: randomUUID(),
+    past,
+    future,
+    author,
+    direction,
+    ...(orderOnly ? { action: 'reorder' } : {}),
+    targets:
+      direction || manual
+        ? targets.map((t) => ({
+            ...t,
+            actor: direction === 'undo' ? '撤销' : direction === 'redo' ? '重做' : '手动编辑',
+            label: '',
+          }))
+        : targets,
+    project: p.id,
+    version,
+    baseVersion,
+    previous: p.version,
+    at,
+    changed,
+    undo: direction === 'undo',
+    fingerprint: fingerprint(options),
+  }
+  const check = async () => {
+    if (selected) await verifySelection(args)
     const latest = await studio()
-    if (latest.dir !== dir || latest.p.version !== p.version) throw Error('版本已更新，请重新读取选区')
-    const file = join(dirname(cache), 'v' + version, 'change.json')
-    await save(file, change)
-    await request(dir, p.id, 'render', { ...body, renderToken: change.token, history: restore })
-    return {
-      project: p.id,
-      status: 'rendering',
-      version: s.version,
-      targetVersion: version,
-      changed,
-      at,
-      author,
-      direction,
-    }
-  } finally {
-    await rm(lock, { recursive: true, force: true })
+    if (latest.dir !== dir || latest.p.version !== p.version) throw changedOnDisk()
+  }
+  await persist(
+    ctx,
+    { before, files },
+    check,
+    { ...manifest, version, draft: true, baseVersion },
+    options,
+    next,
+    change
+  )
+  return {
+    project: p.id,
+    status: 'ready',
+    draft: true,
+    baseVersion,
+    version,
+    targetVersion: version,
+    ...(inserted ? { inserted } : {}),
+    ...(orderOnly ? { trackOrder: trackOrder(next.trackOrder) } : {}),
+    changed,
+    at,
+    author,
+    direction,
   }
 }

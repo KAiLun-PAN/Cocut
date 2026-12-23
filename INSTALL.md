@@ -2,31 +2,46 @@
 
 ## CoCut Lab
 
-> 请按 https://github.com/KAiLun-PAN/Cocut/blob/v0.16.0/INSTALL.md#cocut-lab 安装或更新 CoCut Lab，在当前对话打开剪辑台，保留已有工程，首次使用就加载内置样片。
+> 请按 https://github.com/KAiLun-PAN/Cocut/blob/main/INSTALL.md#cocut-lab 安装或升级最新版 CoCut Lab，保留已有工程，启用自动更新和视频结果入口，打开剪辑台。
 
-这一节用于新版多轨剪辑台。使用 Codex 桌面端的当前对话时，只需安装 **CoCut Lab 0.7.1**。下方经典版是另一个入口，两个插件可以并存。
+本节用于 **macOS 上的 Codex 桌面端**。只安装 CoCut Lab，不执行下方经典版步骤。首次安装和接入自动更新均用同一条指令，无需管理员权限。旧版用户需要运行一次。
 
-1. 在 macOS 上检查 `node -v`、`npm -v` 和 `codex plugin --help`。需要 Node.js 22.14 或更高版本和支持本地插件的 Codex CLI。已有 CoCut Lab 时，先用 `codex plugin list --marketplace cocut-lab-local --json` 核对版本。若 0.7.1 或更高版本已经启用并可用，保留原有安装和绑定，直接打开。
-2. 若需安装，从本仓库的固定标签获取程序。安装器只注册用户本机的 CoCut Lab，不注册提交钩子。若正在用旧源码版，先在其目录执行 `node lab/agent.js studio-state` 核实当前工程。升级时可把原来的 `runs` 目录绝对路径作为 `COCUT_LAB_HOME` 传给安装器，保留其绑定和历史。不要自动切换到其他素材目录。
+1. 确认 `node -v` 至少为 22.14，`npm -v` 和 `codex plugin --help` 可用。已安装桌面端但 PATH 中没有 codex 时，可把桌面端自带的 Codex CLI 目录临时加入当前 shell 的 PATH。使用当前用户的 HOME 和 CODEX_HOME，保留原有状态目录。
+2. 从本仓库的 GitHub 最新稳定版获取独立引导脚本。下列命令下载脚本，检查语法，运行安装并查看版本。需要审核时先查看脚本内容。若下载、校验或注册失败，报告具体错误，不重置工程，不切换到演示工程。
 
 ```sh
-dir="$HOME/.cocut/versions/v0.16.0"
-npm install --prefix "$dir" --no-save --no-package-lock --no-audit --no-fund github:KAiLun-PAN/Cocut#v0.16.0
-pkg="$dir/node_modules/@kailun-pan/cocut"
-node "$pkg/lab/install.js"
+(
+  set -eu
+  tmp="$(mktemp -d)"
+  trap 'rm -f "$tmp/install-cocut.mjs"; rmdir "$tmp"' EXIT
+  curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 \
+    https://github.com/KAiLun-PAN/Cocut/releases/latest/download/install-cocut.mjs \
+    -o "$tmp/install-cocut.mjs"
+  node --check "$tmp/install-cocut.mjs"
+  node "$tmp/install-cocut.mjs" --install
+  node "$HOME/.cocut/lab-desktop/launcher.mjs" --status
+  codex plugin list --marketplace cocut-lab-local --json
+)
 ```
 
-3. 没有绑定时会在 `~/.cocut/lab-demo` 创建可编辑的「山色初晓」。已有安装版绑定时复用已有工程。若用户明确指定了另一个工程，执行 `node "$pkg/lab/install.js" --project "/素材目录/.cocut/工程UUID"`。重开插件以读取新绑定。切换绑定不会删除旧工程。
-4. 在当前对话调用 `cocut_lab_open`，或从右侧的「＋」打开 **CoCut Lab**。若新安装的工具还未加载，请重新启动桌面客户端再打开。可用 `node "$pkg/lab/standalone.js"` 临时在浏览器查看，普通网页无法保证左侧输入框显示原生引用。
-5. 用双指在时间线上捏合。按 ← 或 → 定位，再点预览画面或按 F。用 `cocut_lab_selection` 核验单帧的时间点、帧号和画面。只有用户要求修改时才提交编辑，提交前重新读取选区和版本。详见[剪辑与撤销](lab/README.md)。
+3. 确认 `cocut-lab@cocut-lab-local` 已启用。检查 `--status` 中的 current.version 和 autoUpdate。若曾手动暂停更新或回退，只有用户明确要求重新启用时才移除 `~/.cocut/lab-desktop/no-auto-update` 并取消 `COCUT_LAB_AUTO_UPDATE=0`。安装不改变已绑定工程。源码版的 runs 和显式指定的 COCUT_LAB_HOME 会沿用。仅在没有绑定时生成可编辑的「山色初晓」。
+4. 在当前对话调用 `cocut_lab_open` 或打开 [CoCut Lab](codex://plugins/cocut-lab@cocut-lab-local/app/cocut_lab_open)。若未加载新版工具，请彻底退出并重新打开桌面端，再从对话右侧「＋」选择 CoCut Lab。提示用户在 **设置 → Hooks** 审阅 CoCut Lab 的 SessionStart 和 Stop，或在 CLI 中使用 `/hooks`。不要代替用户设置信任。
+5. 交付本轮生成的本地视频时，对每份成片用 `cocut_lab_video` 传绝对路径 path，将工具返回的剪辑入口放在原视频旁。已知 Blender 来源时附上文件、起始帧和帧率。用户拖框后，用 `cocut_lab_selection` 传 project 和 selectionId 读取局部 JPEG、时间、坐标和源帧。只有用户要求修改时才提交，提交前核对版本。[剪辑和引用](lab/README.md)
 
-只想运行本地网页时，完成上面的 npm 安装后，改用 `node "$pkg/lab/setup.js"` 和 `node "$pkg/lab/standalone.js"`，无需安装桌面插件。卸载插件可执行 `codex plugin remove cocut-lab@cocut-lab-local`，保留工程、示例与历史数据。
+### 自动更新与回退
+
+稳定启动器位于 `~/.cocut/lab-desktop/launcher.mjs`。每次启动本地 MCP 时后台检查 GitHub 稳定版，自动检查最短间隔 10 分钟。通过 SHA-256 校验、隔离安装和 MCP 启动测试后才切换版本指针。**下次启动 MCP 生效**，不打断当前剪辑。未联网时仍可使用已安装版本。插件外壳、启动器、技能和 Hooks 的变更可重新执行上方安装指令。脚本变动可能需要再次审阅。
+
+- 立即检查可执行 `node "$HOME/.cocut/lab-desktop/launcher.mjs" --check-update`。回到已保留的上一版可执行 `node "$HOME/.cocut/lab-desktop/launcher.mjs" --rollback`。回退暂停自动更新，首次安装尚无上一版。
+- 仅暂停自动更新可执行 `touch "$HOME/.cocut/lab-desktop/no-auto-update"`。卸载插件可执行 `codex plugin remove cocut-lab@cocut-lab-local`。两者均保留本机工程。
+- 如果要切换工程，明确指定时才用 `--install --project "/素材目录/.cocut/工程UUID"`。同一工程的素材、旧版本和编辑历史无需迁移。新安装的版本目录为 `~/.cocut/versions/`，状态在 `~/.cocut/lab-desktop/state/`，示例在 `~/.cocut/lab-demo/`。
+- 在支持插件的宿主中，Skill 和 MCP 提供交付指引。[经用户信任的 Hooks](https://learn.chatgpt.com/docs/hooks) 会在会话开始时补充指引，检测到本地视频链接缺少入口时可提醒 Agent 一次。入口由 Agent 写入回复。客户端限制、用户禁用、工具缺失或没有本地文件时无法保证自动附上。
 
 ## 经典版 CoCut
 
 把下面这句话发给能运行本机命令的 Agent。请先把当前工作目录切到准备用来剪片的项目。
 
-> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.16.0/INSTALL.md 给这个 Agent 安装可剪，只接当前项目。支持时打开当前对话的可剪面板，用自带样片验证框选片段和画面截图。
+> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.17.0/INSTALL.md 给这个 Agent 安装可剪，只接当前项目。支持时打开当前对话的可剪面板，用自带样片验证框选片段和画面截图。
 
 ## 安装流程
 
@@ -35,8 +50,8 @@ node "$pkg/lab/install.js"
 3. 在当前项目中选择一行注册命令。只有在用户要求自动跟随时才加 `--follow-workspace .`。它写入项目级的提交钩子。由用户在客户端审核信任。不要替用户信任、发送对话或打开额外权限。
 
 ```sh
-dir="$HOME/.cocut/versions/v0.16.0"
-npm install --prefix "$dir" --no-save --no-package-lock --no-audit --no-fund github:KAiLun-PAN/Cocut#v0.16.0
+dir="$HOME/.cocut/versions/v0.17.0"
+npm install --prefix "$dir" --no-save --no-package-lock --no-audit --no-fund github:KAiLun-PAN/Cocut#v0.17.0
 cli="$dir/node_modules/@kailun-pan/cocut/bin/cocut.js"
 node "$cli" doctor
 ```
@@ -74,6 +89,6 @@ node "$cli" doctor
 
 ## English
 
-> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.16.0/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify a group of clips and a cropped frame with the bundled sample.
+> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.17.0/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify a group of clips and a cropped frame with the bundled sample.
 
 Use the stable installation above, then choose the row for the active client. Omit `--follow-workspace .` unless the user wants a project submit hook. Preserve existing registrations and leave host trust decisions to the user. Reconnect, list the tools and open `swarm_studio`, or use `swarm_open` with `demo` and `multitrack` both true. Confirm two selected sample clips through `swarm_selection` before claiming live integration. See the [MCP guide](docs/mcp.md) for scope and client differences.

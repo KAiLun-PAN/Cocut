@@ -14,7 +14,7 @@ export function createNative(references, boundId = null) {
   const pending = new Map(),
     seen = new Set(),
     files = new Map()
-  let file, launched
+  let file, launched, videoProject
   const launch = new Promise((resolve) => {
     launched = resolve
   })
@@ -103,7 +103,7 @@ export function createNative(references, boundId = null) {
     const { method, params, id: key, result, error } = e.data
     if (method === 'ui/notifications/host-context-changed') fit(params)
     if (boundId && method === 'ui/notifications/tool-input') file = params?.arguments?.file
-    if (boundId && method === 'ui/notifications/tool-result') launched(params?._meta || {})
+    if (boundId && method === 'ui/notifications/tool-result') launched(params || {})
     const item = pending.get(key)
     if (!method && item) {
       origin = e.origin
@@ -135,10 +135,12 @@ export function createNative(references, boundId = null) {
     }
   })
   async function read(path) {
+    if (videoProject) path = 'video/' + videoProject + '/' + path
     const r = await rpc('resources/read', { uri: 'cocut-lab://editor/' + path }, 60000)
     return JSON.parse(r.contents[0].text)
   }
   async function call(route, body) {
+    if (videoProject && body.project !== videoProject) throw Error('当前视频工程已变化')
     const r = await rpc(
       'tools/call',
       { name: 'cocut_lab_editor', arguments: { route, body } },
@@ -152,20 +154,12 @@ export function createNative(references, boundId = null) {
     if (!body) {
       const value = await read(mode + route)
       if (route === 'state') {
-        const prior = stamp
         stamp = value.stamp
-        if (mode && prior && prior !== stamp) {
-          try {
-            await media(value.p.render)
-          } catch (e) {
-            stamp = prior
-            throw e
-          }
-        }
       }
       return value
     }
     if (mode) {
+      if (route === 'export') return call('studio-export', body)
       if (route === 'action' && ['undo', 'redo', 'manual'].includes(body.action)) {
         const { action, ...args } = body
         return call('studio-' + action, args)
@@ -219,11 +213,12 @@ export function createNative(references, boundId = null) {
     }
   }
   function media(name) {
-    name = mode + 'media/' + (mode ? stamp + '/' : '') + encodeURIComponent(name) + '/'
+    const path = mode + 'media/' + (mode ? stamp + '/' : '') + encodeURIComponent(name) + '/'
+    name = mode ? stamp.split('-v')[0] + '/' + name : path
     if (!files.has(name))
       files.set(
         name,
-        loadQueued(name).catch((e) => {
+        loadQueued(path).catch((e) => {
           files.delete(name)
           throw e
         })
@@ -317,7 +312,7 @@ export function createNative(references, boundId = null) {
   async function start(load, onStatus) {
     const init = await rpc('ui/initialize', {
       protocolVersion: '2026-01-26',
-      appInfo: { name: 'cocut-lab', version: '0.7.1' },
+      appInfo: { name: 'cocut-lab', version: '0.9.0' },
       appCapabilities: { availableDisplayModes: ['fullscreen'] },
     })
     caps = init.hostCapabilities || {}
@@ -325,11 +320,21 @@ export function createNative(references, boundId = null) {
     fit(init.hostContext)
     let restore
     if (boundId) {
-      const meta = await Promise.race([
+      const result = await Promise.race([
         launch,
         new Promise((_, reject) => setTimeout(() => reject(Error('未收到工程信息，请重开工程')), 12000)),
       ])
-      if (meta['cocut/file']) {
+      const meta = result._meta || {}
+      if (boundId === 'launch') {
+        const info = result.structuredContent
+        if (result.isError) throw Error('视频工程打开失败')
+        if (meta['cocut/default']) boundId = null
+        else {
+          videoProject = meta['cocut/video'] || info?.project
+          if (!/^[a-f0-9-]{36}$/.test(videoProject) || (info?.project && info.project !== videoProject))
+            throw Error('视频工程入口无效')
+        }
+      } else if (meta['cocut/file']) {
         if (!file?.resourceUri || !/\.cocut$/i.test(file.name)) throw Error('工程入口无效')
         const uri = file.resourceUri
         const res = await rpc('resources/read', {
@@ -345,7 +350,7 @@ export function createNative(references, boundId = null) {
         throw Error('当前工程已切换')
       } else restore = new URL(meta['cocut/frame']).searchParams.get('selectionId')
     }
-    hasStudio = await read('binding')
+    hasStudio = !!videoProject || (await read('binding'))
     if (hasStudio) mode = 'studio/'
     await load()
     changed(init.hostContext?.[slot])
@@ -358,7 +363,7 @@ export function createNative(references, boundId = null) {
         })
     }
     const live = document.getElementById('live')
-    live.textContent = 'Lab 0.7.1 · 本机在线'
+    live.textContent = 'Lab 0.9.0 · 本机在线'
     async function poll() {
       if (stopped) return
       try {
@@ -372,14 +377,14 @@ export function createNative(references, boundId = null) {
             onStatus?.(info)
           }
         } else if (!document.hidden && (await read('changed/' + stamp))) await load()
-        live.textContent = 'Lab 0.7.1 · 本机在线'
+        live.textContent = 'Lab 0.9.0 · 本机在线'
       } catch {
         live.textContent = '重连中'
         if (mode) onStatus?.({ status: 'retry' })
       }
-      setTimeout(poll, document.hidden ? 2000 : 650)
+      setTimeout(poll, document.hidden ? 2000 : mode ? 200 : 650)
     }
-    setTimeout(poll, document.hidden ? 2000 : 650)
+    setTimeout(poll, document.hidden ? 2000 : mode ? 200 : 650)
   }
   async function switchProject(load) {
     const prev = mode,

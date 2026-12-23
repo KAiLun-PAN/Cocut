@@ -1,9 +1,43 @@
-// Only transmit editor coordinates. Never include the local endpoint, source paths or the project JSON.
+import { normalizedRegion } from './core.js'
+
+// Only public coordinates and display names belong in a reference. Local
+// source paths and any future sidecar fields must stay on the host.
+function sourceResult(result) {
+  if (!result) return
+  const name = (v) => (typeof v === 'string' && !/[\\/]/.test(v) ? v : undefined)
+  const { file, blender } = result
+  if (!blender) return { file: name(file) }
+  const { fps, frameStart, offsetSeconds, shot, start, endExclusive } = blender
+  return {
+    file: name(file),
+    blender: {
+      file: name(blender.file),
+      fps,
+      frameStart,
+      offsetSeconds,
+      shot: name(shot),
+      start,
+      endExclusive,
+    },
+  }
+}
+
 export function references(s) {
   if (!s?.items?.length && !s?.frame) return []
   if (s.items.length > 128) throw Error('单次最多引用 128 个片段')
+  const span = (range) =>
+    range && { start: range.start, endExclusive: range.endExclusive, time: range.time }
+  const sources = (i) =>
+    i.sources?.map((q) => ({
+      clip: q.clip,
+      asset: q.asset,
+      source: span(q.source),
+      timeline: span(q.timeline),
+      videoResult: sourceResult(q.videoResult),
+    }))
   if (s.frame) {
     const { at, endExclusive, time } = s.frame
+    const region = s.frame.region === undefined ? undefined : normalizedRegion(s.frame.region)
     const [n, d = 1] = s.rate.split('/').map(Number)
     if (
       !Number.isSafeInteger(at) ||
@@ -16,8 +50,6 @@ export function references(s) {
       throw Error('单帧引用已过期，请重新选择')
     // Explicitly project the public coordinates. The selected items may also
     // contain sourceFile, code or metadata belonging only to this machine.
-    const span = (range) =>
-      range && { start: range.start, endExclusive: range.endExclusive, time: range.time }
     const items = s.items.map((i) => ({
       clip: i.clip,
       track: i.track,
@@ -35,12 +67,8 @@ export function references(s) {
       from: i.source?.start,
       sourceEndExclusive: i.source?.endExclusive,
       sourceTime: i.source?.time,
-      sources: i.sources?.map((q) => ({
-        clip: q.clip,
-        asset: q.asset,
-        source: span(q.source),
-        timeline: span(q.timeline),
-      })),
+      sources: sources(i),
+      videoResult: sourceResult(i.videoResult),
       clipBounds: span(i.clipBounds),
       x: i.x,
       y: i.y,
@@ -64,6 +92,7 @@ export function references(s) {
       endExclusive,
       frames: 1,
       time,
+      region,
       items,
     }
     const text = JSON.stringify({ selectionId: s.selectionId, cocut }, (_, value) =>
@@ -76,7 +105,7 @@ export function references(s) {
         type: 'text',
         text,
         _meta: {
-          'openai/title': '单帧 · ' + time,
+          'openai/title': (region ? '画面区域 · ' : '单帧 · ') + time,
           'openai/description':
             (s.version ? 'Studio v' + s.version + ' · ' : '') +
             s.rate +
@@ -99,7 +128,8 @@ export function references(s) {
       mediaRevision: i.mediaRevision,
       clipBounds: i.clipBounds,
       sourceAsset: i.source?.asset ?? i.asset,
-      sources: i.sources,
+      sources: sources(i),
+      videoResult: sourceResult(i.videoResult),
       durationSeconds: i.durationSeconds,
       gain: i.gain,
       opacity: i.opacity,
@@ -149,6 +179,7 @@ export function annotationMetadata(s) {
     revision: s.revision,
     selectionId: s.selectionId,
     count: s.frame ? 1 : s.items.length,
+    ...(s.frame?.region ? { region: JSON.stringify(normalizedRegion(s.frame.region)) } : {}),
     frames: '[' + a + ',' + b + ') @ ' + s.rate,
     clips: s.items
       .map((i) => i.clip)

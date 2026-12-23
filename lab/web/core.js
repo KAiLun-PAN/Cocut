@@ -23,8 +23,36 @@ export function rangeOf(c, range) {
     b = Math.min(c.at + c.frames, range?.[1] ?? Infinity)
   return a < b ? [a, b] : null
 }
-export function selection(project, picks, frame) {
+export function normalizedRegion(region) {
+  const { x, y, width, height } = region ?? {}
+  if (
+    ![x, y, width, height].every(Number.isFinite) ||
+    x < 0 ||
+    y < 0 ||
+    width <= 0 ||
+    height <= 0 ||
+    x + width > 1 ||
+    y + height > 1
+  )
+    throw Error('请在画面内重新框选区域')
+  return { x, y, width, height, origin: 'top-left', unit: 'normalized' }
+}
+
+// Map the actual source samples after cuts and trims. Both ends of a one-frame
+// pick refer to the same sample even if Blender and the movie run at different rates.
+function videoResultRange(project, start, end) {
+  const result = project.videoResult
+  if (!project.studio || !result) return
+  const b = result.blender
+  if (!b) return { file: result.file }
+  const rate = fps(project.rate)
+  const map = (f) => b.frameStart + Math.round((f / rate + b.offsetSeconds) * b.fps)
+  return { file: result.file, blender: { ...b, start: map(start), endExclusive: map(end - 1) + 1 } }
+}
+
+export function selection(project, picks, frame, region) {
   const { rate, revision, id } = project
+  if (region !== undefined && frame === undefined) throw Error('画面区域需要指定单帧')
   // Resolve a frame against this revision on the server. Client-provided
   // picks cannot add an off-screen clip or expand a one-frame reference.
   if (frame !== undefined) {
@@ -65,6 +93,7 @@ export function selection(project, picks, frame) {
                 asset: s.metadata?.sourceAsset || s.asset,
                 timeline: span(lo, hi),
                 source: span(from, from + hi - lo),
+                videoResult: videoResultRange(project, from, from + hi - lo),
               }
             })
         : undefined
@@ -82,6 +111,12 @@ export function selection(project, picks, frame) {
       asset: asset?.studioId ?? c.asset,
       mediaRevision: asset?.revision,
       sources,
+      videoResult:
+        asset?.id === 'main' || asset?.insertSource === 'main'
+          ? videoResultRange(project, from, from + b - a)
+          : sources?.length === 1
+            ? sources[0].videoResult
+            : undefined,
       sourceFile: asset?.file,
       code: asset?.code,
       timeline: span(a, b),
@@ -112,7 +147,14 @@ export function selection(project, picks, frame) {
     rate,
     unit: 'project frames [start,endExclusive)',
     ...(frame !== undefined
-      ? { frame: { at: frame, time: time(frame, rate), endExclusive: frame + 1 } }
+      ? {
+          frame: {
+            at: frame,
+            time: time(frame, rate),
+            endExclusive: frame + 1,
+            ...(region !== undefined ? { region: normalizedRegion(region) } : {}),
+          },
+        }
       : {}),
     items,
   }
@@ -138,7 +180,7 @@ export function restoreSelection(p, saved) {
       frame === undefined
         ? Object.fromEntries(saved.items.map((i) => [i.clip, [i.timeline.start, i.timeline.endExclusive]]))
         : undefined
-    const live = selection(p, picks, frame)
+    const live = selection(p, picks, frame, saved.frame?.region)
     if (
       live.rate === saved.rate &&
       JSON.stringify(live.frame) === JSON.stringify(saved.frame) &&
@@ -216,6 +258,13 @@ export function change(base, ops, uuid = () => crypto.randomUUID()) {
   if (!Array.isArray(ops) || !ops.length || ops.length > 256) throw Error('请提供有效操作')
   const p = structuredClone(base)
   for (const op of ops) {
+    if (op.action === 'reorder') {
+      const { order } = op
+      if (!Array.isArray(order) || order.length !== p.tracks.length || new Set(order).size !== order.length)
+        throw Error('轨道顺序无效')
+      p.tracks = order.map((id) => find(p.tracks, id))
+      continue
+    }
     if (op.action === 'track') {
       const t = find(p.tracks, op.id)
       if (typeof op.locked === 'boolean') t.locked = op.locked
@@ -230,13 +279,15 @@ export function change(base, ops, uuid = () => crypto.randomUUID()) {
         frames = op.frames ?? Math.min(p.frames - at, item?.frames || Math.round(fps(p.rate) * 3))
       let lane = op.track
         ? find(p.tracks, op.track)
-        : p.tracks.find(
-            (t) =>
-              t.type === type &&
-              !t.locked &&
-              !t.hidden &&
-              !p.clips.some((c) => c.track === t.id && overlap(c, at, at + frames))
-          )
+        : op.newTrack
+          ? null
+          : p.tracks.find(
+              (t) =>
+                t.type === type &&
+                !t.locked &&
+                !t.hidden &&
+                !p.clips.some((c) => c.track === t.id && overlap(c, at, at + frames))
+            )
       if (!lane) {
         lane = {
           id: uuid(),
@@ -458,4 +509,61 @@ export function waveColumns(asset, clip, rate, width) {
     columns[x * 2 + 1] = Math.min(1, (power / (right - left)) ** 0.25 * gain)
   }
   return columns
+}
+
+// A bin drag always copies. The range stays in source coordinates, while
+// pointer, guide and at are measured against the current timeline.
+export function placementPlan(p, media, range, { track, pointer, playhead, tolerance = 0 }) {
+  const { from, frames } = range ?? {
+    from: 0,
+    frames: media.kind === 'image' ? Math.round(fps(p.rate) * 3) : media.frames,
+  }
+  const lane = p.tracks.find((t) => t.id === track)
+  const primary = p.studio && track === 'v1'
+  const audio = media.kind === 'audio'
+  const sound = audio || !!media.audio
+  let error
+  if (lane?.locked || lane?.hidden) error = '轨道已锁定或隐藏'
+  else if (p.studio) {
+    if (primary && media.id !== 'main') error = audio ? '请拖到音频轨' : '请拖到 V2 或 V3 画面轨'
+    if (!primary && !(sound && /^a[23]$/.test(track)) && !(!audio && /^v[23]$/.test(track)))
+      error = audio ? '请拖到音频轨' : '请拖到画面轨'
+  } else if (track && lane?.type !== media.type) error = '请拖到同类型轨道或新轨道'
+  if (
+    ![frames, from].every(Number.isSafeInteger) ||
+    frames < 1 ||
+    from < 0 ||
+    (media.kind === 'image' ? from !== 0 : from + frames > media.frames)
+  )
+    error = '素材选段已失效，请重新选择'
+  if (error) return { error }
+  const raw = Math.round(pointer)
+  if (!Number.isSafeInteger(raw) || raw < 0 || raw > p.frames) return { error: '请拖回时间线' }
+  const peers = p.clips.filter((c) => c.track === track)
+  const points = new Set([playhead, 0, p.frames])
+  for (const c of [...peers, ...p.clips.filter((c) => c.track === (p.studio ? 'v1' : 'main'))]) {
+    points.add(c.at)
+    points.add(c.at + c.frames)
+  }
+  // Search valid seams before falling back to the exact pointer. Insertion
+  // into V1 shifts the remainder, so only its *start* should magnetize.
+  const fits = (at) =>
+    primary || (at >= 0 && at + frames <= p.frames && !peers.some((c) => overlap(c, at, at + frames)))
+  let at = raw,
+    distance = Infinity,
+    guide
+  if (tolerance > 0)
+    for (const offset of primary ? [0] : [0, frames]) {
+      for (const pt of points) {
+        const candidate = pt - offset,
+          d = Math.abs(candidate - raw)
+        if (!Number.isInteger(pt) || d > tolerance || d >= distance || !fits(candidate)) continue
+        at = candidate
+        guide = pt
+        distance = d
+      }
+    }
+  if (!fits(at))
+    error = at + frames > p.frames ? '超出片尾，请向左移动或先选段' : '同轨已有片段，请换轨或移到空位'
+  return { gesture: { type: 'insert', asset: media.id, track, at, from, frames }, guide, error }
 }

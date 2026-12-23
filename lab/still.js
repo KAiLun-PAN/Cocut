@@ -1,11 +1,22 @@
 import { encode, inputFlags } from '../lib/media.js'
+import { createCanvas, loadImage } from '@napi-rs/canvas'
+import { cropFrame } from './web/region.js'
 import { fps } from './web/core.js'
+import { cleanFrame } from './clean-frame.js'
 
 // Studio renders are immutable within a version. Reuse recent frame reads and
 // coalesce requests for the same frame without keeping the whole project alive.
 const recent = new Map()
-export async function still({ p, files }, frame) {
+export async function still(ctx, frame, region) {
+  const { p, files } = ctx
   if (!Number.isSafeInteger(frame) || frame < 0 || frame >= p.frames) throw Error('预览帧超出时间线')
+  if (region !== undefined) {
+    const { src } = await still(ctx, frame)
+    return { src: cropFrame(createCanvas(1, 1), await loadImage(src), region) }
+  }
+  // A live revision may deliberately have no export. Its own cut list,
+  // composited layers and graphics are the only valid source of a still.
+  if (!p.render && (ctx.edit || p.edit)) return cleanFrame(ctx, frame, { captions: true })
   const src = files.get(p.render)?.src
   if (!src) throw Error('成片不可用')
   const rate = fps(p.rate)

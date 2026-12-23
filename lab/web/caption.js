@@ -1,9 +1,9 @@
 import { textBounds, textLayer } from './paint.js'
-import { captionLayout, drawTitles } from './graphics.js'
+import { captionLayout } from './graphics.js'
 
-// A paused, clean frame stays in place while the export painter redraws only
-// the caption. The inspector owns the draft and decides when to commit it.
-export function captionPreview({ stage, p, c, move, api }) {
+// Studio paints live subtitles at the track's own depth. The overlay provides
+// only the hit target and guides, including during frame-by-frame scrubbing.
+export function captionPreview({ stage, p, c, move }) {
   const layer = document.createElement('div')
   layer.className = 'captionOverlay'
   layer.hidden = true
@@ -18,18 +18,13 @@ export function captionPreview({ stage, p, c, move, api }) {
   handle.role = 'group'
   handle.title = '拖动字幕，方向键微调，按住 Shift 加快'
   handle.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight ArrowUp ArrowDown')
-  const note = document.createElement('span')
-  note.role = 'status'
-  note.hidden = true
-  layer.append(canvas, handle, note)
+  if (p.studio) layer.append(handle)
+  else layer.append(canvas, handle)
   stage.append(layer)
 
   let cue,
     box,
     drag,
-    timer,
-    target,
-    image,
     destroyed = false
   const pct = (n) => n * 100 + '%'
   function layout(x, y) {
@@ -51,37 +46,6 @@ export function captionPreview({ stage, p, c, move, api }) {
       textLayer(ctx, { ...c, ...cue }, w, h)
       return
     }
-    if (!image) return
-    ctx.drawImage(image, 0, 0, w, h)
-    drawTitles(ctx, 1, w, h, { storyboard: { style: p.captionStyle || 'captions' } }, { cue })
-    canvas.hidden = false
-  }
-
-  function request(frame) {
-    clearTimeout(timer)
-    const token = (target = { frame })
-    image = null
-    canvas.hidden = note.hidden = true
-    handle.setAttribute('aria-busy', 'true')
-    // Avoid a decoder launch for every intermediate frame during scrubbing.
-    timer = setTimeout(async () => {
-      try {
-        const { src } = await api('frame', { frame })
-        if (token !== target) return
-        const next = new Image()
-        next.src = src
-        await next.decode()
-        if (token !== target) return
-        image = next
-        paint()
-      } catch {
-        if (token !== target) return
-        note.textContent = '无法载入无字幕预览，边框表示新位置'
-        note.hidden = false
-      } finally {
-        if (token === target) handle.removeAttribute('aria-busy')
-      }
-    }, 50)
   }
 
   function place(x, y) {
@@ -137,15 +101,24 @@ export function captionPreview({ stage, p, c, move, api }) {
     place(box.x / w + (step * dir[0]) / p.width, box.y / h + (step * dir[1]) / p.height)
   }
   function hide() {
-    clearTimeout(timer)
     release()
-    target = image = null
     layer.hidden = true
+  }
+  // Stage media ignore pointer events. A full-frame primary above the caption
+  // must not leave a hidden drag target blocking ordinary frame selection.
+  function behindPrimary() {
+    if (!p.studio) return false
+    const primary = stage.querySelector('[data-live-track="v1"]:not([hidden])')
+    return (
+      primary &&
+      Number(primary.style.opacity) === 1 &&
+      Number(primary.style.zIndex) > Number(stage.style.getPropertyValue('--caption-z'))
+    )
   }
   return {
     sync(frame, play, values = {}) {
       if (destroyed) return
-      if (play || frame < c.at || frame >= c.at + c.frames) return hide()
+      if (play || frame < c.at || frame >= c.at + c.frames || behindPrimary()) return hide()
       layer.hidden = false
       cue = {
         ...values,
@@ -155,7 +128,6 @@ export function captionPreview({ stage, p, c, move, api }) {
         x: values.x ?? (values.reset ? undefined : c.x),
         y: values.y ?? (values.reset ? undefined : c.y),
       }
-      if (p.studio && target?.frame !== frame) request(frame)
       paint()
     },
     destroy() {
