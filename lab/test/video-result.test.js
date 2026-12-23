@@ -120,7 +120,8 @@ test('视频结果链接按工程开面板，静音和有声成片独立，回�
   assert.equal(uri, open._meta.ui.resourceUri)
   const html = (await c.readResource({ uri })).contents[0]
   assert.equal(html._meta['openai/ui'].preferredDisplayMode, 'fullscreen')
-  for (const oldUri of ['ui://cocut-lab/result-090.html', 'ui://cocut-lab/result-091.html']) {
+  for (const version of ['090', '091', '092']) {
+    const oldUri = 'ui://cocut-lab/result-' + version + '.html'
     assert.deepEqual((await c.readResource({ uri: oldUri })).contents[0], { ...html, uri: oldUri })
   }
   await assert.rejects(c.readResource({ uri: 'ui://cocut-lab/result-unknown.html' }))
@@ -136,6 +137,8 @@ test('视频结果链接按工程开面板，静音和有声成片独立，回�
   const binding = join(home, 'studio-binding.json')
   await writeFile(binding, JSON.stringify({ directory: dir(old) }))
   const before = await readFile(binding, 'utf8')
+  const { structuredContent } = await call('open')
+  assert.equal((await openPanel(c, { structuredContent })).state.p.id, old)
   const path = await video('有声 练习.mp4', true)
   const bytes = await readFile(path)
   const blend = join(folder, '源场景.blend')

@@ -6,6 +6,8 @@ AI 可以用自己的工具完成剪辑、动效或混音。Lab 把可预览的�
 
 按[安装说明](../INSTALL.md#cocut-lab)安装。已在源码目录运行过 `npm ci` 时，可直接执行 `node lab/install.js`。首次会生成一个带主画面、字幕、图文、音乐和音效的可编辑工程。再次运行保留已绑定工程。无桌面插件时执行 `node lab/setup.js`，再运行 `node lab/standalone.js`，打开终端输出的本机网址。
 
+默认从当前对话右侧「＋」或 [CoCut Lab 原生入口](codex://plugins/cocut-lab@cocut-lab-local/app/cocut_lab_open) 打开。点片段、拖选时间段或拖框选画面时自动引用，无需先点网页标注。普通浏览器只能复制引用。
+
 ### 调整轨道顺序和时间线高度
 
 按住左侧轨道名或六点手柄上下拖动。画面轨越靠上，叠放时越靠前。把主视频拖到字幕上面就会遮住字幕。声音轨换行只调整排列，镜头运动跟随主视频。拖动时预览会同步更新，松手保存为一步，按 Esc 取消。也可聚焦轨道名后按 Option / Alt 加 ↑ 或 ↓ 一次移动一行。换层不改片段时间，支持撤销和重做。
@@ -39,7 +41,7 @@ AI 可以用自己的工具完成剪辑、动效或混音。Lab 把可预览的�
 
 ## 引用和修改 Studio 工程
 
-CoCut Lab 0.9.2 默认打开绑定的 Studio 已保存版本。安装包将本机状态保存在 `~/.cocut/lab-desktop/state`，源码版使用仓库的 `runs`。可用环境变量 `COCUT_LAB_HOME` 指定状态目录。
+CoCut Lab 0.9.3 默认打开绑定的 Studio 已保存版本。安装包将本机状态保存在 `~/.cocut/lab-desktop/state`，源码版使用仓库的 `runs`。可用环境变量 `COCUT_LAB_HOME` 指定状态目录。
 
 Studio 按 project.json 指定的版本读取 vN/edit.json 和 options.json，依照播放头位置叠加原片、图层、图文和字幕，并混合人声、音轨和配乐。浏览器按需读取素材。桌面插件或不兼容的格式首次打开时会准备预览文件，未变的素材跨版本复用。音效点标记触发帧，不表示声音长度。拖选引用带工程 ID、版本、帧率、时间段、轨道和对象信息。跨剪点字幕和图文会逐个列出源片区间。用 cocut_lab_selection 携带 project 和 selectionId 读取完整选区。更换工程版本或选区会使先前编号失效，最近一次选区可回读 15 分钟。选区和预览缓存写入状态目录的 studio/，不改动 Studio 源文件。
 

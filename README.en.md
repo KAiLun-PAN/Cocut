@@ -16,7 +16,7 @@ Click the preview or press **F** to reference one frame with its timecode. Pinch
 
 Open a dedicated media project in your agent and paste this request.
 
-> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.17.2/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify a group of clips and a cropped frame with the bundled sample.
+> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.17.3/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify a group of clips and a cropped frame with the bundled sample.
 
 [Install and remove](INSTALL.md) · [Watch a 15-second edit across four selections](https://github.com/KAiLun-PAN/Cocut/releases/download/v0.13.0/Cocut-0.13.0-selection.mp4)
 

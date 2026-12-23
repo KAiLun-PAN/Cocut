@@ -1,4 +1,4 @@
-import { encode, inputFlags } from '../lib/media.js'
+import { encode, inputFlags, previewScale } from '../lib/media.js'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { cropFrame } from './web/region.js'
 import { fps } from './web/core.js'
@@ -41,8 +41,6 @@ async function decode(src, frame, rate) {
   // Seek between CFR samples to avoid rounding 1001-based frame periods up
   // by one microsecond and silently decoding the following picture.
   const seconds = Math.max(0, (frame - 0.25) / rate).toFixed(6)
-  const edge = "'min(960,max(iw,ih))'"
-  const scale = `scale=${edge}:${edge}:force_original_aspect_ratio=decrease:force_divisible_by=2`
   const chunks = []
   await encode(
     [
@@ -56,7 +54,7 @@ async function decode(src, frame, rate) {
       '-map',
       '0:V:0',
       '-vf',
-      scale,
+      previewScale,
       '-an',
       '-frames:v',
       1,

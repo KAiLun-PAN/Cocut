@@ -1,4 +1,4 @@
-import { encode, inputFlags } from '../lib/media.js'
+import { encode, inputFlags, previewScale } from '../lib/media.js'
 import { layerGraph } from '../lib/layers.js'
 import { filters } from '../lib/render.js'
 import { fps } from './web/core.js'
@@ -40,9 +40,7 @@ export async function cleanFrame({ p, files, edit = p.edit }, frame, { captions 
     storyboard: { scenes: [], ...edit?.storyboard, shots: zoom > 1 ? [{ at: 0, frames: 1, zoom }] : [] },
   }
   const mix = layerGraph(filters(plan, meta), plan, meta, library, { frame, captions })
-  const edge = Math.min(960, Math.max(p.width, p.height))
-  const size = `scale=${edge}:${edge}:force_original_aspect_ratio=decrease:force_divisible_by=2`
-  const graph = `${mix.graph};${mix.video}${size}[out]`
+  const graph = `${mix.graph};${mix.video}${previewScale}[out]`
   const parts = []
   await encode(
     [

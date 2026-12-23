@@ -2,7 +2,7 @@
 
 ## CoCut Lab
 
-> 请按 https://github.com/KAiLun-PAN/Cocut/blob/main/INSTALL.md#cocut-lab 安装或升级最新版 CoCut Lab，保留已有工程，启用自动更新和视频结果入口，打开剪辑台。
+> 请按 https://github.com/KAiLun-PAN/Cocut/blob/main/INSTALL.md#cocut-lab 安装或升级最新版 CoCut Lab，保留已有工程，启用自动更新和视频结果入口，在当前对话打开原生剪辑台。
 
 本节用于 **macOS 上的 Codex 桌面端**。只安装 CoCut Lab，不执行下方经典版步骤。首次安装和接入自动更新均用同一条指令，无需管理员权限。旧版用户需要运行一次。
 
@@ -25,7 +25,7 @@
 ```
 
 3. 确认 `cocut-lab@cocut-lab-local` 已启用。检查 `--status` 中的 current.version 和 autoUpdate。若曾手动暂停更新或回退，只有用户明确要求重新启用时才移除 `~/.cocut/lab-desktop/no-auto-update` 并取消 `COCUT_LAB_AUTO_UPDATE=0`。安装不改变已绑定工程。源码版的 runs 和显式指定的 COCUT_LAB_HOME 会沿用。仅在没有绑定时生成可编辑的「山色初晓」。
-4. 在当前对话调用 `cocut_lab_open` 或打开 [CoCut Lab](codex://plugins/cocut-lab@cocut-lab-local/app/cocut_lab_open)。若未加载新版工具，请彻底退出并重新打开桌面端，再从对话右侧「＋」选择 CoCut Lab。提示用户在 **设置 → Hooks** 审阅 CoCut Lab 的 SessionStart 和 Stop，或在 CLI 中使用 `/hooks`。不要代替用户设置信任。
+4. 默认使用当前对话的原生入口，自动引用选区，避免打开本地网页。调用 `cocut_lab_open` 或打开 [CoCut Lab](codex://plugins/cocut-lab@cocut-lab-local/app/cocut_lab_open)。若未加载新版工具，请彻底退出并重新打开桌面端，再从对话右侧「＋」选择 CoCut Lab。提示用户在 **设置 → Hooks** 审阅 CoCut Lab 的 SessionStart 和 Stop，或在 CLI 中使用 `/hooks`。不要代替用户设置信任。
 5. 交付本轮生成的本地视频时，对每份成片用 `cocut_lab_video` 传绝对路径 path，将工具返回的剪辑入口放在原视频旁。已知 Blender 来源时附上文件、起始帧和帧率。用户拖框后，用 `cocut_lab_selection` 传 project 和 selectionId 读取局部 JPEG、时间、坐标和源帧。只有用户要求修改时才提交，提交前核对版本。[剪辑和引用](lab/README.md)
 
 ### 自动更新与回退
@@ -41,7 +41,7 @@
 
 把下面这句话发给能运行本机命令的 Agent。请先把当前工作目录切到准备用来剪片的项目。
 
-> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.17.2/INSTALL.md 给这个 Agent 安装可剪，只接当前项目。支持时打开当前对话的可剪面板，用自带样片验证框选片段和画面截图。
+> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.17.3/INSTALL.md 给这个 Agent 安装可剪，只接当前项目。支持时打开当前对话的可剪面板，用自带样片验证框选片段和画面截图。
 
 ## 安装流程
 
@@ -50,8 +50,8 @@
 3. 在当前项目中选择一行注册命令。只有在用户要求自动跟随时才加 `--follow-workspace .`。它写入项目级的提交钩子。由用户在客户端审核信任。不要替用户信任、发送对话或打开额外权限。
 
 ```sh
-dir="$HOME/.cocut/versions/v0.17.2"
-npm install --prefix "$dir" --no-save --no-package-lock --no-audit --no-fund github:KAiLun-PAN/Cocut#v0.17.2
+dir="$HOME/.cocut/versions/v0.17.3"
+npm install --prefix "$dir" --no-save --no-package-lock --no-audit --no-fund github:KAiLun-PAN/Cocut#v0.17.3
 cli="$dir/node_modules/@kailun-pan/cocut/bin/cocut.js"
 node "$cli" doctor
 ```
@@ -89,6 +89,6 @@ node "$cli" doctor
 
 ## English
 
-> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.17.2/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify a group of clips and a cropped frame with the bundled sample.
+> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.17.3/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify a group of clips and a cropped frame with the bundled sample.
 
 Use the stable installation above, then choose the row for the active client. Omit `--follow-workspace .` unless the user wants a project submit hook. Preserve existing registrations and leave host trust decisions to the user. Reconnect, list the tools and open `swarm_studio`, or use `swarm_open` with `demo` and `multitrack` both true. Confirm two selected sample clips through `swarm_selection` before claiming live integration. See the [MCP guide](docs/mcp.md) for scope and client differences.

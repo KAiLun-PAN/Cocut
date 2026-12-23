@@ -312,7 +312,7 @@ export function createNative(references, boundId = null) {
   async function start(load, onStatus) {
     const init = await rpc('ui/initialize', {
       protocolVersion: '2026-01-26',
-      appInfo: { name: 'cocut-lab', version: '0.9.2' },
+      appInfo: { name: 'cocut-lab', version: '0.9.3' },
       appCapabilities: { availableDisplayModes: ['fullscreen'] },
     })
     caps = init.hostCapabilities || {}
@@ -328,7 +328,8 @@ export function createNative(references, boundId = null) {
       if (boundId === 'launch') {
         const info = result.structuredContent
         if (result.isError) throw Error('视频工程打开失败')
-        if (meta['cocut/default']) boundId = null
+        // Some hosts forward structuredContent but omit private tool metadata.
+        if (meta['cocut/default'] || info?.defaultProject === true) boundId = null
         else {
           videoProject = meta['cocut/video'] || info?.project
           if (!/^[a-f0-9-]{36}$/.test(videoProject) || (info?.project && info.project !== videoProject))
@@ -363,7 +364,7 @@ export function createNative(references, boundId = null) {
         })
     }
     const live = document.getElementById('live')
-    live.textContent = 'Lab 0.9.2 · 本机在线'
+    live.textContent = 'Lab 0.9.3 · 本机在线'
     async function poll() {
       if (stopped) return
       try {
@@ -377,7 +378,7 @@ export function createNative(references, boundId = null) {
             onStatus?.(info)
           }
         } else if (!document.hidden && (await read('changed/' + stamp))) await load()
-        live.textContent = 'Lab 0.9.2 · 本机在线'
+        live.textContent = 'Lab 0.9.3 · 本机在线'
       } catch {
         live.textContent = '重连中'
         if (mode) onStatus?.({ status: 'retry' })

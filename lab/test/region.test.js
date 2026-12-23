@@ -9,9 +9,27 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { encode } from '../../lib/media.js'
 import { studio, studioFocus, studioSelection, studioScope } from '../studio.js'
-import { selection, normalizedRegion } from '../web/core.js'
+import { selection, normalizedRegion, bindFrameRegion, frameRegion, cropFrame } from '../web/core.js'
 import { references } from '../web/references.js'
-import { bindFrameRegion, frameRegion } from '../web/region.js'
+import * as region from '../web/region.js'
+
+test('0.8 面板的固定脚本列表直接提供框选和截图，已打开的 0.9 入口仍可用', async () => {
+  const web = (name) => readFile(join(import.meta.dirname, '../web', name), 'utf8')
+  const app = await web('app.js')
+  assert.doesNotMatch(app, /from ['"]\.\/region\.js['"]/)
+  const { runInNewContext } = await import('node:vm')
+  const bundle = (js) => js.replace(/^import .*$/gm, '').replace(/^export /gm, '')
+  const core = bundle(await web('core.js'))
+  const entry = bundle(await web('region.js'))
+  const check = '\n;({ bindFrameRegion, frameRegion, cropFrame })'
+  const legacy = runInNewContext(core + check)
+  const current = runInNewContext(core + '\n' + entry + check)
+  for (const [key, fn] of Object.entries({ bindFrameRegion, frameRegion, cropFrame })) {
+    assert.equal(typeof legacy[key], 'function')
+    assert.equal(typeof current[key], 'function')
+    assert.equal(region[key], fn)
+  }
+})
 
 test('预览框选支持任意方向，排除画面外留白，忽略过小或越界区域', () => {
   const box = { left: 130, top: 40, width: 400, height: 200 }

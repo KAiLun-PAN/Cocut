@@ -1,5 +1,5 @@
 import { annotationMetadata, references } from './references.js'
-import { bindFrameRegion, cropFrame } from './region.js'
+import { bindFrameRegion, cropFrame, normalizedRegion } from './core.js'
 import { captionPreview } from './caption.js'
 import { timelineZoom, rulerMetrics, timelineHeight } from './zoom.js'
 import { waveColumns, dragPlan, placementPlan } from './core.js'
@@ -552,8 +552,11 @@ const panel = desktop
       },
     })
   : { embedded: false, send() {} }
-function sendFocus(restored) {
+function sendFocus(restored, userSelection = false) {
   const epoch = ++focusEpoch
+  // Embedded panels already send the reference through update-model-context.
+  // Browser annotation is only for direct selections, never reloads or restores.
+  const annotate = userSelection && !restored && (!panel.embedded || desktop?.local) && canAnnotate
   focus = undefined
   $('annotate').disabled = true
   $('inspect').removeAttribute('oai-annotation-metadata')
@@ -570,6 +573,9 @@ function sendFocus(restored) {
     .then(() => restored || api('action', payload))
     .then((r) => {
       if (epoch !== focusEpoch || r.revision !== p.revision) return r
+      // A running pre-region MCP can still serve the new web bundle.
+      if (payload.region && r.frame?.at === payload.frame && !r.frame.region)
+        r = { ...r, frame: { ...r.frame, region: normalizedRegion(payload.region) } }
       focus = r
       if (r.frame || r.items.length) {
         $('inspect').setAttribute('oai-annotation-metadata', JSON.stringify(annotationMetadata(r)))
@@ -579,10 +585,13 @@ function sendFocus(restored) {
         frameImage.then((src) => {
           if (epoch !== focusEpoch || focus !== r) return
           panel.send(r, src)
-          if (!restored && (!panel.embedded || desktop?.local) && canAnnotate && src) requestAnnotation()
+          if (annotate && src) requestAnnotation()
           if (!src) toast('画面暂时不可用，已保留时间点')
         })
-      } else panel.send(r)
+      } else {
+        panel.send(r)
+        if (annotate && r.items.length) requestAnnotation()
+      }
       return r
     })
   serial.catch((e) => {
@@ -605,7 +614,7 @@ function select(next, f, stillAt, restored, region = restored?.frame?.region) {
   inspector()
   requests()
   showFrame()
-  sendFocus(restored)
+  sendFocus(restored, navigator.userActivation?.isActive ?? true)
 }
 let saving = null
 function canDragClip(c) {
@@ -2494,18 +2503,24 @@ $('files').onchange = safe(async () => {
   toast(importType ? '已添加到时间线' : '导入成功，可拖到时间线')
 })
 $('annotate').onclick = requestAnnotation
-function requestAnnotation() {
+async function requestAnnotation() {
   if (!focus?.frame && !focus?.items.length) return
+  const target = focus
   try {
-    if (
-      document.oai.annotation.request($('inspect'), {
-        omitScreenshot: !focus.frame,
-        metadata: annotationMetadata(focus),
-      })?.accepted
-    )
+    const result = await document.oai.annotation.request($('inspect'), {
+      omitScreenshot: !target.frame,
+      metadata: annotationMetadata(target),
+    })
+    if (focus !== target) return
+    if (result?.accepted) {
+      $('refStatus').textContent = '标注已打开'
       return
+    }
   } catch {}
-  toast('未打开原生标注，可在对话中读取 CoCut Lab 选区')
+  if (focus !== target) return
+  $('refStatus').textContent = '仅本地选区 · 可复制引用'
+  $('copy').hidden = false
+  toast('请在对话右侧「＋」打开 CoCut Lab 自动引用')
 }
 $('details').onclick = () =>
   make(

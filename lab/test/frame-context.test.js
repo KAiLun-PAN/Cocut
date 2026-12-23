@@ -74,6 +74,7 @@ test('无片段的空帧仍有一个可恢复的单帧引用，和清空选区�
   assert.deepEqual(empty.items, [])
   assert.equal(restoreSelection(project, empty), empty)
   assert.equal(references(empty).length, 1)
+  assert.equal(annotationMetadata(empty).time, empty.frame.time)
   assert.equal(annotationMetadata(empty).frames, '[19,20) @ 25/1')
   assert.deepEqual(references({ items: [] }), [])
 })

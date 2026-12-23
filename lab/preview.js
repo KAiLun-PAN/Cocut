@@ -3,7 +3,7 @@ import { basename, dirname, join, extname } from 'node:path'
 import { mkdir, open, rename, rm, stat, lstat } from 'node:fs/promises'
 import { randomUUID, createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { encode, probe, run } from '../lib/media.js'
+import { encode, previewScale, probe, run } from '../lib/media.js'
 import { request, root } from './bridge.js'
 
 const jobs = new Map()
@@ -148,13 +148,11 @@ async function transcode(dir, item, src, identity, { video, audio, alpha }, rend
   if ((await stat(dest).catch(() => null))?.isFile()) return dest
   await mkdir(dir, { recursive: true })
   const tmp = join(dir, randomUUID() + ext)
-  const edge = "'min(960,max(iw,ih))'"
-  const size = `scale=${edge}:${edge}:force_original_aspect_ratio=decrease:force_divisible_by=2`
   const args = [...assetFlags, '-threads', 2]
   if (transparent && video.codec_name === 'vp9') args.push('-c:v', 'libvpx-vp9')
   args.push('-i', src)
   if (picture) {
-    args.push('-map', '0:V:0', '-vf', size, '-threads', 2, '-g', 30)
+    args.push('-map', '0:V:0', '-vf', previewScale, '-threads', 2, '-g', 30)
     if (transparent) {
       // QTRLE and ProRes artwork must retain actual transparency in Chromium.
       args.push(

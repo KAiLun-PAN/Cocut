@@ -10,8 +10,8 @@ import { spawn } from 'node:child_process'
 import { setTimeout as wait } from 'node:timers/promises'
 import { request, root } from './bridge.js'
 
-const uri = 'ui://cocut-lab/panel-092.html'
-export const resultUri = 'ui://cocut-lab/result-092.html'
+const uri = 'ui://cocut-lab/panel-093.html'
+export const resultUri = 'ui://cocut-lab/result-093.html'
 const mimeType = 'text/html;profile=mcp-app'
 const here = import.meta.dirname
 
@@ -94,7 +94,7 @@ export function registerLabPanel(mcp) {
     const { p } = linked ? await studio() : await request('state')
     return {
       content: [{ type: 'text', text: 'CoCut Lab' }],
-      structuredContent: { project: p.id },
+      structuredContent: { project: p.id, defaultProject: true },
       _meta: { 'cocut/default': true },
     }
   }
@@ -155,7 +155,7 @@ export function registerLabPanel(mcp) {
     new ResourceTemplate('ui://cocut-lab/result-{version}.html', { list: undefined }),
     { mimeType },
     async (url, { version }) => {
-      if (!/^09[01]$/.test(version)) throw Error('请刷新插件列表')
+      if (!/^09[0-2]$/.test(version)) throw Error('请刷新插件列表')
       return view(url)
     }
   )
@@ -165,7 +165,7 @@ export function registerLabPanel(mcp) {
     new ResourceTemplate('ui://cocut-lab/panel-{version}.html', { list: undefined }),
     { mimeType },
     async (url, { version }) => {
-      if (!/^(?:05[0-9]|06[0-9]|070|071|080|09[01])$/.test(version)) throw Error('请刷新插件列表')
+      if (!/^(?:05[0-9]|06[0-9]|070|071|080|09[0-2])$/.test(version)) throw Error('请刷新插件列表')
       return view(url)
     }
   )

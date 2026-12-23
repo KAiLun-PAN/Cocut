@@ -39,7 +39,6 @@ export async function appHtml(createTransport = createNative, boundId = null) {
         'core.js',
         'paint.js',
         'references.js',
-        'region.js',
         'crew.js',
         'caption.js',
         'zoom.js',

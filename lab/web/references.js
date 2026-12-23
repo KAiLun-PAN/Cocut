@@ -179,6 +179,7 @@ export function annotationMetadata(s) {
     revision: s.revision,
     selectionId: s.selectionId,
     count: s.frame ? 1 : s.items.length,
+    ...(s.frame ? { time: s.frame.time } : s.items.length === 1 ? { time: s.items[0].timeline.time } : {}),
     ...(s.frame?.region ? { region: JSON.stringify(normalizedRegion(s.frame.region)) } : {}),
     frames: '[' + a + ',' + b + ') @ ' + s.rate,
     clips: s.items

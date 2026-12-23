@@ -65,10 +65,11 @@ jobs:
             "cocut-lab-$tag.tgz" "cocut-lab-$tag.tgz.sha256" install-cocut.mjs --notes-file - <<'NOTES'
           ## 安装或升级 CoCut Lab
 
-          > 请按 https://github.com/KAiLun-PAN/Cocut/blob/main/INSTALL.md#cocut-lab 安装或升级最新版 CoCut Lab，保留已有工程，启用自动更新和视频结果入口，打开剪辑台。
+          > 请按 https://github.com/KAiLun-PAN/Cocut/blob/main/INSTALL.md#cocut-lab 安装或升级最新版 CoCut Lab，保留已有工程，启用自动更新和视频结果入口，在当前对话打开原生剪辑台。
 
           旧版用户先运行一次安装。后续启动本地 MCP 时自动检查稳定版，在下一次启动时使用已验证的新版本。已有工程、素材和历史保留在本机。请在 Codex 的设置中审阅视频结果 Hooks。
 
+          - 修复旧服务加载新面板时的启动超时，支持直接选取片段引用，并兼容 Intel Mac 的预览转码。
           - 导出和选中按钮使用白底黑字，普通按钮悬停显示 10% 白色，缩放滑块、片段手柄和画面选框统一为白色。
           - 在视频结果旁打开独立多轨工程，显示协作回放。可关联 Blender 渲染源和帧区间。
           - 单击预览引用整帧，拖框引用局部截图、时间码和坐标。
