@@ -5,7 +5,9 @@
   --muted: #999ca7;
   --line: #ffffff0e;
   --fg: #ebebee;
-  --hi: #c5b6ff;
+  --hi: #fff;
+  --on-hi: #000;
+  --hi-hover: #ededed;
   --side: clamp(207px, 21vw, 304px);
   --name: 138px;
   --base-lane: clamp(32px, 4.4vh, 48px);
@@ -73,6 +75,7 @@ button:disabled {
 }
 button:focus-visible {
   outline: 2px solid var(--hi);
+  outline-offset: 2px;
 }
 button:has(svg:only-child) {
   padding: 6px;
@@ -159,24 +162,28 @@ header {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.primary,
-.primary:hover {
-  background: #c7b4ff;
-  color: #23193a;
+.primary {
   font-weight: 650;
   padding-inline: 14px;
 }
-.primary:hover {
-  background: #ddceff;
+button:is(.primary, .soft, .on, [aria-pressed='true']),
+#import,
+#download,
+#annotate,
+#exitPreview,
+#sourceTrim button[aria-pressed='true'],
+#pickFrame[aria-pressed='true'],
+.laneName button.on,
+#crew.running {
+  background: var(--hi);
+  color: var(--on-hi);
 }
-.soft,
-.on {
-  background: #372c50;
-  color: #d1baff;
+button:is(.primary, .soft, .on, [aria-pressed='true']):hover {
+  background: var(--hi-hover);
+  color: var(--on-hi);
 }
-.soft:hover,
-.on:hover {
-  background: #483667;
+input[type='range'] {
+  accent-color: var(--hi);
 }
 main {
   display: grid;
@@ -403,10 +410,6 @@ aside {
 #sourceTrim button span {
   font-weight: 400;
 }
-#sourceTrim button[aria-pressed='true'] {
-  color: var(--hi);
-  background: #c5b6ff16;
-}
 #sourceTrim svg {
   width: 13px;
   height: 13px;
@@ -459,7 +462,7 @@ aside {
   min-width: 1px;
 }
 #sourceTrim.marked #sourceRange {
-  background: #baa0fa63;
+  background: #ffffff52;
 }
 #sourceIn,
 #sourceOut {
@@ -657,7 +660,7 @@ input[type='color'] {
 textarea:focus,
 input:focus,
 select:focus {
-  border-color: #a587ff;
+  border-color: var(--hi);
 }
 textarea {
   resize: vertical;
@@ -685,8 +688,6 @@ textarea {
   font-size: 11px;
 }
 #annotate {
-  color: var(--hi);
-  background: #ffffff09;
   padding: 6px 10px;
 }
 #copy {
@@ -750,7 +751,6 @@ p {
 #zoom {
   width: clamp(60px, 8vw, 110px);
   height: 3px;
-  accent-color: #baa0fa;
   cursor: pointer;
 }
 #zoomIn,
@@ -817,9 +817,6 @@ p {
 .laneName svg {
   height: 14px;
   width: 14px;
-}
-.laneName button.on {
-  color: var(--hi);
 }
 .lane {
   min-width: 0;
@@ -904,18 +901,25 @@ p {
   opacity: 0.62;
 }
 .clip.chosen {
-  outline: 2px solid #f0e9ff;
+  outline: 2px solid var(--hi);
   outline-offset: -2px;
   z-index: 1;
+}
+/* Keep the picture and audio envelope visible beneath selection handles. */
+.clip.chosen:not(:has(.part)) span {
+  color: var(--on-hi);
+  background: var(--hi);
+  text-shadow: none;
+  border-radius: 2px;
 }
 .part {
   position: absolute;
   top: 0;
   bottom: 0;
-  background: #cab0ff5e;
-  border-inline: 2px solid white;
+  background: #ffffff36;
+  border-inline: 2px solid var(--hi);
   z-index: 2;
-  box-shadow: 0 0 0 4000px #06071977;
+  box-shadow: 0 0 0 4000px #00000077;
   pointer-events: none;
 }
 #head {
@@ -939,8 +943,8 @@ p {
 }
 #box {
   position: fixed;
-  background: #bea2ff30;
-  border: 1px solid #baa0ff;
+  background: #ffffff26;
+  border: 1px solid var(--hi);
   z-index: 21;
   pointer-events: none;
 }
@@ -962,7 +966,7 @@ dialog pre {
   font:
     12px/1.65 ui-monospace,
     monospace;
-  color: #cfc0ff;
+  color: var(--fg);
 }
 dialog .row {
   margin-bottom: 10px;
@@ -989,8 +993,8 @@ dialog textarea {
   transform: translateX(-50%);
   padding: 12px 18px;
   border-radius: 9px;
-  background: #eee9fc;
-  color: #25212f;
+  background: var(--hi);
+  color: var(--on-hi);
   z-index: 30;
   max-width: 85vw;
   box-shadow: 0 6px 24px #0005;
@@ -1139,8 +1143,6 @@ dialog .actions {
   padding-inline: 7px;
 }
 #crew.running {
-  background: #ffffff09;
-  color: #e5e3ef;
   opacity: 1;
 }
 #crew i {
@@ -1154,15 +1156,20 @@ dialog .actions {
   height: 14px;
   top: 1px;
   left: 0;
-  fill: #aca4d6;
+  fill: currentColor;
+  opacity: 0.7;
 }
 #crew svg + svg {
   left: 9px;
   top: 5px;
   transform: rotate(-8deg);
-  fill: #8dd8cc;
+  fill: currentColor;
+  opacity: 1;
   stroke: #202023;
   stroke-width: 1.5px;
+}
+#crew.running svg + svg {
+  stroke: var(--hi);
 }
 .agentHand.result > :is(svg, span, i) {
   display: none;
@@ -1350,7 +1357,7 @@ dialog .actions {
   position: absolute;
   inset-block: 0;
   width: min(7px, 27%);
-  background: #f0e9ff;
+  background: var(--hi);
   z-index: 3;
   cursor: ew-resize;
 }
@@ -1501,8 +1508,9 @@ dialog .actions {
 }
 #stage > .regionBox {
   z-index: 10002;
-  border: 2px solid #ffeb85;
+  border: 2px solid var(--hi);
   box-shadow:
+    inset 0 0 0 1px #0007,
     0 0 0 1px #0007,
     0 0 0 100vmax #0003;
 }
@@ -1512,10 +1520,6 @@ dialog .actions {
 #pickFrame {
   gap: 5px;
   padding-inline: 6px;
-}
-#pickFrame[aria-pressed='true'] {
-  color: var(--hi);
-  background: #c5b6ff17;
 }
 #frameMarker {
   position: absolute;

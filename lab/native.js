@@ -312,7 +312,7 @@ export function createNative(references, boundId = null) {
   async function start(load, onStatus) {
     const init = await rpc('ui/initialize', {
       protocolVersion: '2026-01-26',
-      appInfo: { name: 'cocut-lab', version: '0.9.0' },
+      appInfo: { name: 'cocut-lab', version: '0.9.1' },
       appCapabilities: { availableDisplayModes: ['fullscreen'] },
     })
     caps = init.hostCapabilities || {}
@@ -363,7 +363,7 @@ export function createNative(references, boundId = null) {
         })
     }
     const live = document.getElementById('live')
-    live.textContent = 'Lab 0.9.0 · 本机在线'
+    live.textContent = 'Lab 0.9.1 · 本机在线'
     async function poll() {
       if (stopped) return
       try {
@@ -377,7 +377,7 @@ export function createNative(references, boundId = null) {
             onStatus?.(info)
           }
         } else if (!document.hidden && (await read('changed/' + stamp))) await load()
-        live.textContent = 'Lab 0.9.0 · 本机在线'
+        live.textContent = 'Lab 0.9.1 · 本机在线'
       } catch {
         live.textContent = '重连中'
         if (mode) onStatus?.({ status: 'retry' })

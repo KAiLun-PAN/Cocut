@@ -151,6 +151,7 @@ test(
       'ui://cocut/studio-0.15.0.html',
       'ui://cocut/studio-0.15.1.html',
       'ui://cocut/studio-0.16.0.html',
+      'ui://cocut/studio-0.17.0.html',
     ]) {
       const cached = (await client.readResource({ uri: oldUri })).contents[0]
       assert.deepEqual(cached, { ...ui, uri: oldUri })

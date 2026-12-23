@@ -12,7 +12,7 @@ import { inVideoProject, launchVideo, sourceStatus, videoInput } from './video-r
 import { request } from './bridge.js'
 const app = process.argv.includes('--app')
 const mcp = new McpServer(
-  { name: 'cocut-lab', version: '0.9.0' },
+  { name: 'cocut-lab', version: '0.9.1' },
   app
     ? {
         instructions:

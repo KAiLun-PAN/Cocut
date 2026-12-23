@@ -10,8 +10,8 @@ import { spawn } from 'node:child_process'
 import { setTimeout as wait } from 'node:timers/promises'
 import { request, root } from './bridge.js'
 
-const uri = 'ui://cocut-lab/panel-090.html'
-export const resultUri = 'ui://cocut-lab/result-090.html'
+const uri = 'ui://cocut-lab/panel-091.html'
+export const resultUri = 'ui://cocut-lab/result-091.html'
 const mimeType = 'text/html;profile=mcp-app'
 const here = import.meta.dirname
 
@@ -139,7 +139,10 @@ export function registerLabPanel(mcp) {
         {
           uri: url.href,
           mimeType,
-          text: await appHtml(undefined, url.href === resultUri ? 'launch' : null),
+          text: await appHtml(
+            undefined,
+            url.href === resultUri || url.href === 'ui://cocut-lab/result-090.html' ? 'launch' : null
+          ),
           _meta: {
             ui: { csp: { resourceDomains: ['blob:'] } },
             'openai/ui': { availableDisplayModes: ['fullscreen'], preferredDisplayMode: 'fullscreen' },
@@ -150,13 +153,22 @@ export function registerLabPanel(mcp) {
   }
   mcp.registerResource('CoCut Lab', uri, { mimeType }, view)
   mcp.registerResource('CoCut Lab video', resultUri, { mimeType }, view)
+  mcp.registerResource(
+    'CoCut Lab cached video',
+    new ResourceTemplate('ui://cocut-lab/result-{version}.html', { list: undefined }),
+    { mimeType },
+    async (url, { version }) => {
+      if (version !== '090') throw Error('请刷新插件列表')
+      return view(url)
+    }
+  )
   // A still-open client can retain the tool descriptor from a previous build.
   mcp.registerResource(
     'CoCut Lab cached entry',
     new ResourceTemplate('ui://cocut-lab/panel-{version}.html', { list: undefined }),
     { mimeType },
     async (url, { version }) => {
-      if (!/^(?:05[0-9]|06[0-9]|070|071|080)$/.test(version)) throw Error('请刷新插件列表')
+      if (!/^(?:05[0-9]|06[0-9]|070|071|080|090)$/.test(version)) throw Error('请刷新插件列表')
       return view(url)
     }
   )
