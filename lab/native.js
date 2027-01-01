@@ -45,7 +45,44 @@ export function createNative(references, boundId = null) {
   // Claude offers the same slot beside the standard capability, and still
   // takes text only on a press, so it is not handled as Codex.
   const openai = () => !!caps?.experimental?.[slot] && !/^claude\b/i.test(hostInfo?.name || '')
-  const takes = () => !!(caps?.updateModelContext?.text || openai())
+  // Doubao keeps references in its message box through a slot of its own,
+  // one titled chip per reference, and needs no press.
+  const extension = (key) => {
+    const value = caps?.experimental?.[key]
+    return !!value && typeof value === 'object' && !Array.isArray(value)
+  }
+  const doubao = () =>
+    Object.keys(caps?.experimental || {}).some((key) => key.startsWith('doubao/') && extension(key))
+  const chips = () => openai() || (doubao() && extension('doubao/modelContext'))
+  const takes = () => !!(caps?.updateModelContext?.text || chips())
+  // The server knows a host that starts it before the view has met that host.
+  const startedBy = () => document.documentElement?.dataset?.cocutHost
+  function frameLabel(ref) {
+    const el = ref.elements?.[0]
+    if (!el) return ref.region ? '画面区域' : '单帧'
+    const name = el.edit || el.name || el.text || el.id
+    return typeof name === 'string' && name && !/[\\/]/.test(name)
+      ? name.replace(/\s+/g, ' ').slice(0, 28)
+      : '画面元素'
+  }
+  // Another host gets the coordinates only: no file metadata, no local paths.
+  function doubaoBlocks(value) {
+    return references(value).map(({ text }) => {
+      const safe = JSON.stringify(JSON.parse(text), (key, v) =>
+        key === 'metadata' ||
+        key === 'codeName' ||
+        (typeof v === 'string' && /^(?:file:|https?:|[a-z]:[\\/]|[~.]?\/|\.\.\/|\\\\)/i.test(v))
+          ? undefined
+          : v
+      )
+      const ref = JSON.parse(safe).cocut
+      const label =
+        ref.type === 'frame' ? frameLabel(ref) : ref.type === 'asset' ? '素材' : ref.track || '片段'
+      const time = ref.type === 'asset' ? ref.sourceTime : ref.time
+      const title = [label, time || ref.name].filter(Boolean).join(' · ').slice(0, 64)
+      return { type: 'text', text: safe, _meta: { 'doubao/title': title } }
+    })
+  }
   // Known before the host has introduced itself: the page that frames this view.
   const inClaude = () => {
     const place = window.location
@@ -78,7 +115,7 @@ export function createNative(references, boundId = null) {
   // machine so a missing reference can be explained. No project content.
   function report(event, data) {
     // Hosts that take no context have nothing to explain.
-    if (!caps?.updateModelContext || openai()) return
+    if ((!caps?.updateModelContext && !doubao()) || openai()) return
     // Every call costs the person a wait. Say only what is new.
     const news = JSON.stringify([event, data])
     if (report.last === news) return
@@ -107,7 +144,10 @@ export function createNative(references, boundId = null) {
     if (inline)
       post({ method: 'ui/notifications/size-changed', params: { width: window.innerWidth, height } })
     let button = room.button
-    if (inline && room.modes?.includes('fullscreen') && !button && document.body?.append) {
+    // Doubao moves a card to its side pane on request and does not always
+    // list that mode, so the way out of the card is offered there regardless.
+    const wider = room.modes?.includes('fullscreen') || doubao()
+    if (inline && wider && !button && document.body?.append) {
       button = room.button = document.createElement('button')
       button.className = 'primary hostExpand'
       button.textContent = '在侧边展开'
@@ -125,6 +165,25 @@ export function createNative(references, boundId = null) {
       }
     }
     if (button) button.hidden = !inline
+    expandNew()
+  }
+  // Doubao mounts a new editor as a card in the conversation. Ask once for
+  // the side pane, for a panel that was just opened. Never for a card that
+  // is only being redrawn from the conversation's history.
+  let requestedAt
+  function expandNew() {
+    if (expandNew.asked || !doubao() || !requestedAt || displayMode !== 'inline') return
+    const age = Date.now() - requestedAt
+    requestedAt = undefined
+    if (age < 0 || age > 30000) return
+    expandNew.asked = true
+    rpc('ui/request-display-mode', { mode: 'fullscreen' })
+      .then((r) => {
+        report('display', { ok: true, asked: 'fullscreen', got: r?.mode })
+        if (r?.mode) room({ displayMode: r.mode })
+      })
+      // The card stays usable when the host declines.
+      .catch((e) => report('display', { ok: false, message: e.message }))
   }
   function post(msg) {
     const data = { jsonrpc: '2.0', ...msg }
@@ -262,6 +321,13 @@ export function createNative(references, boundId = null) {
       }
     }
     if (boundId && method === 'ui/notifications/tool-input') file = params?.arguments?.file
+    if (method === 'ui/notifications/tool-result') {
+      const at = params?.structuredContent?.requestedAt
+      if (Number.isSafeInteger(at)) {
+        requestedAt = at
+        expandNew()
+      }
+    }
     if (boundId && method === 'ui/notifications/tool-result') launched(params || {})
     const item = pending.get(key)
     if (!method && item) {
@@ -491,9 +557,9 @@ export function createNative(references, boundId = null) {
       embedded: true,
       // Only Codex is known to keep the chip in every case. Elsewhere the
       // prompt hook carries the same reference as a safety net.
-      handsOver: () => !!caps && !openai(),
+      handsOver: () => !!caps && !chips(),
       // These hosts take a reference only on a press inside the view.
-      needsPress: () => !!caps && !openai() && takes(),
+      needsPress: () => !!caps && !chips() && takes(),
       send(s, src) {
         if (!s && !last) return
         last = s
@@ -503,7 +569,7 @@ export function createNative(references, boundId = null) {
         // A standard host refuses that. Leave what it already holds.
         const live = s && (s.frame || s.asset || s.items?.length)
         if (
-          !openai() &&
+          !chips() &&
           live &&
           typeof navigator !== 'undefined' &&
           navigator.userActivation?.isActive === false
@@ -523,13 +589,13 @@ export function createNative(references, boundId = null) {
             if (last !== s || stopped) return
             let content
             try {
-              content = references(s)
+              content = doubao() && chips() ? doubaoBlocks(s) : references(s)
             } catch (e) {
               await rpc('ui/update-model-context', { content: [] })
               throw e
             }
             // One readable line for the person, one tool call for the model.
-            if (!openai() && content.length) content = [{ type: 'text', text: handlers.describe(s) }]
+            if (!chips() && content.length) content = [{ type: 'text', text: handlers.describe(s) }]
             let wire = content
             if (
               openai() &&
@@ -573,13 +639,16 @@ export function createNative(references, boundId = null) {
             remember(r?._meta?.[slot]?.updateId)
             held = content.length ? s?.selectionId : undefined
             report('context', { ok: true, empty: !content.length })
-            if (last === s) handlers.onStatus(openai() ? 'accepted' : content.length ? 'context' : 'idle')
+            if (last === s)
+              handlers.onStatus(
+                openai() || (chips() && content.length) ? 'accepted' : content.length ? 'context' : 'idle'
+              )
           })
           .catch((e) => {
             report('context', { ok: false, message: e.message })
             if (last !== s) return
             // The host said no: not a press, no message box, or not in front.
-            if (!openai() && /^refused/i.test(e.message)) handlers.onStatus('refused')
+            if (!chips() && /^refused/i.test(e.message)) handlers.onStatus('refused')
             else handlers.onStatus('error', e.message)
           })
       },
@@ -592,9 +661,10 @@ export function createNative(references, boundId = null) {
       appInfo,
       // Claude keeps a view in the conversation and opens its side pane from
       // there, so the editor must also work inline. Codex opens it full size.
-      appCapabilities: inClaude()
-        ? { availableDisplayModes: ['inline', 'fullscreen'], preferredDisplayMode: 'fullscreen' }
-        : { availableDisplayModes: ['fullscreen'] },
+      appCapabilities:
+        inClaude() || startedBy() === 'doubao'
+          ? { availableDisplayModes: ['inline', 'fullscreen'], preferredDisplayMode: 'fullscreen' }
+          : { availableDisplayModes: ['fullscreen'] },
     })
     caps = init.hostCapabilities || {}
     hostInfo = init.hostInfo
@@ -669,6 +739,7 @@ export function createNative(references, boundId = null) {
     report('ready', {
       host: init.hostInfo,
       capabilities: Object.keys(caps),
+      extensions: Object.keys(caps.experimental || {}),
       context: Object.keys(caps.updateModelContext || {}),
       displayMode,
       modes: init.hostContext?.availableDisplayModes,

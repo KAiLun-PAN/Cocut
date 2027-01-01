@@ -26,10 +26,11 @@ const app = process.argv.includes('--app')
 // can show a URL, or tell the user to click one, can open it.
 const instructions =
   'CoCut is an interaction layer, not a creative limit. Make footage, motion graphics, sound and cuts with your own tools and full ability (code, renderers, generators, compositing), at the quality you would deliver anywhere. CoCut is where the user previews the result, points at what to change and exports. Never simplify the work to fit its built-in shapes. ' +
-  'To open the editor (“打开 CoCut”, @CoCut): first get the project with cocut_lab_link (project for an existing timeline, path for a new local video, {} for the default project). Then show launchUrl beside this conversation in the host’s own browser pane. Claude desktop app: open it in the Browser pane with the browser tool that opens a URL there, never an external browser. Codex: open_in_codex with placement right and target {type:"browser",url:launchUrl}. A host with no such pane: give the user the exact returned Markdown link. Reuse the same URL, never substitute another project. What the user picks in the editor travels with their next message, or they drag or paste the reference into the message box. ' +
+  'To open the editor (“打开 CoCut”, @CoCut): first get the project with cocut_lab_link (project for an existing timeline, path for a new local video, {} for the default project). Then show it where the user’s picks reach their message box. ' +
   (app
-    ? 'cocut_lab_open shows the editor inside the conversation instead. Use it only when the user asks for that panel. '
+    ? 'Codex and Doubao: call cocut_lab_open, with path "/video/<project>" for a project made from a local video and no arguments for the default project. The editor opens as a panel of this conversation and each pick appears in the message box as a reference. Do not open the link in a browser there unless the user asks for the browser. Claude desktop app: open launchUrl in the Browser pane with the browser tool that opens a URL there, never an external browser. Picks travel with the next message, and cocut_lab_open is only for a user who asks for the in-conversation panel. '
     : '') +
+  'Any other host: open launchUrl in its own browser pane when it has one, otherwise give the user the exact returned Markdown link. Reuse the same project, never substitute another. What the user picks in the editor travels with their next message, or they drag or paste the reference into the message box. ' +
   'For each finished local movie include the link Markdown next to the video, with verified Blender details, without opening anything. Skip inputs, temporary or remote files and opt-outs. ' +
   'The user points at clips, frames or regions by picking them in the editor. A message may carry a CoCut reference with project and selectionId: pasted or dragged in by the user, added by the host, or as data-cocut-ref on an element the user picked from the page. Read it with cocut_lab_selection before editing and change only what was asked. A reference stays valid after later picks and edits. When the user points at what they picked (“选中的这段”, “这里”) and no reference arrived, call cocut_lab_selection with no selectionId to read what is selected now. ' +
   'When the user points at something you rendered yourself, change it in the tool that made it, render again and hand back a new link. Inspect actual frames and production code to choose relevant per-clip fields and presets via cocut_lab_controls, including source-only adjustments for linked Blender footage. cocut_lab_scene is optional: use it only for small overlays the user wants to keep adjusting by hand.'
@@ -41,7 +42,7 @@ if (bound)
     {
       title: '获取 CoCut 工程链接',
       description:
-        'Prepare the editor link for this conversation without opening a window. Pass path for a new local video (optional name and verified blender mapping), only project for an existing editable timeline, or {} for the default project. Returns launchUrl and exact Markdown. To show it, use the host browser or preview pane (Codex: open_in_codex placement right with target {type:"browser",url:launchUrl}), or hand the Markdown link to the user.',
+        'Prepare the editor link for this conversation without opening a window. Pass path for a new local video (optional name and verified blender mapping), only project for an existing editable timeline, or {} for the default project. Returns launchUrl and exact Markdown. To show it: Codex and Doubao call cocut_lab_open so picks appear in the message box, Claude desktop opens launchUrl in its Browser pane, other hosts use their browser pane or hand the Markdown link to the user.',
       inputSchema: linkInput,
       annotations: { destructiveHint: false, openWorldHint: false },
     },
@@ -56,7 +57,7 @@ if (app) {
     {
       title: '在 CoCut 中剪辑视频',
       description:
-        'Only on explicit request for a native CoCut panel. For normal delivery or opening in the side browser use cocut_lab_link instead. Provide path (absolute local movie), optional name and optional blender {path: absolute .blend file, fps, frameStart, offsetSeconds, shot}. To reopen a saved timeline pass only project once and skip cocut_lab_open. Keep the returned launchUrl as the clickable editing link. Retains original sound and duration, never uploads media or rebinds the default project. Use project with selection, edit and status.',
+        'Open a finished local video as a CoCut panel of this conversation (Codex, Doubao). For delivery without opening anything use cocut_lab_link instead. Provide path (absolute local movie), optional name and optional blender {path: absolute .blend file, fps, frameStart, offsetSeconds, shot}. To reopen a saved timeline pass only project once and skip cocut_lab_open. Keep the returned launchUrl as the clickable editing link. Retains original sound and duration, never uploads media or rebinds the default project. Use project with selection, edit and status.',
       inputSchema: videoInput,
       annotations: { destructiveHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: resultUri } },

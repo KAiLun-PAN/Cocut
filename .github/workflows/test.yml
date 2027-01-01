@@ -69,11 +69,9 @@ jobs:
 
           把这句话发给你常用的 AI 助手即可。旧版用户先运行一次安装，后续启动时自动检查稳定版。已有工程、素材和历史保留在本机。
 
-          - 一次安装接入本机已有的 Codex、Claude Code、Cursor 和 Antigravity，并为 Qwen Code、WorkBuddy、OpenClaw 写入配置。豆包等客户端按安装结果添加一次本机连接器。
-          - 在剪辑台里选中片段、帧或画面区域后，引用随下一条消息带给 Agent，也可以拖拽或复制。没带引用时，Agent 读取最近一次选中的内容。
-          - CoCut 只做交互层：片子由 Agent 用自己的能力制作，在剪辑台预览、指给它看、导出。
-          - 导出可选 MP4（H.264、H.265）、WebM、MOV（ProRes）、GIF、MP3 和 WAV。填了体积上限时，在限度内输出尽量清晰的画面。
-          - 右上角的调节面板浮在画面上层，下拉框和输入框统一了样式。
+          - Codex 和豆包重新默认以对话面板打开剪辑台，选中的片段、帧或画面区域直接成为输入框里的引用。Claude 桌面端仍在浏览器面板里打开，选区随下一条消息带入。
+          - 豆包接入了它自己的输入框引用接口，刚打开的面板会自动展开到右侧栏。
+          - 在浏览器里打开剪辑台时，引用条会写明哪些助手自动带入，其余助手用复制。
 
           [安装说明](https://github.com/KAiLun-PAN/Cocut/blob/main/INSTALL.md#cocut-lab) · [剪辑台使用说明](https://github.com/KAiLun-PAN/Cocut/blob/main/lab/README.md)
           NOTES

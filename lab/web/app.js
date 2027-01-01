@@ -871,7 +871,7 @@ function referenceBar() {
               : sent.length
                 ? '已带给 ' + names(sent)
                 : hooks.length
-                  ? '下条消息自动带给 ' + names(hooks)
+                  ? '下条消息自动带给 ' + names(hooks) + '，其他助手点复制'
                   : '复制后粘贴到对话'
   bar.dataset.state = ['accepted', 'context'].includes(composer) || sent.length ? 'sent' : 'ready'
   // A composer that already shows the reference needs no second way in.

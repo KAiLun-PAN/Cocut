@@ -299,7 +299,10 @@ test('MCP App 线程入口、无嵌套页面、真实选区和过期引用', asy
       name: shortcut.name,
       arguments: { file: { name, resourceUri: 'host-resource://lab' } },
     })
-    assert.deepEqual(viaFile.structuredContent, launch.structuredContent)
+    // Each opening carries its own time. The project it names is the same.
+    const named = ({ requestedAt, ...rest }) => rest
+    assert.deepEqual(named(viaFile.structuredContent), named(launch.structuredContent))
+    assert.ok(Number.isSafeInteger(launch.structuredContent.requestedAt))
   }
   assert.equal(launch.structuredContent.project, 'demo')
   assert(!JSON.stringify(launch).includes(url))

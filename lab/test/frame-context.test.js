@@ -191,6 +191,7 @@ async function host({
       params: { 'openai/occludingRects': rects },
     })
   return {
+    dispatch,
     sent,
     posted,
     traced,
@@ -356,6 +357,66 @@ test('标准 MCP Apps 宿主收到一行可读引用，只在用户按下时发�
     [true, true, false]
   )
   assert.equal((await host()).panel.handsOver(), false)
+})
+
+test('豆包用自己的槽位收引用：每条带标题，不需要按下，不带本地路径，状态为已附到输入框', async () => {
+  const { sent, status, panel } = await host({
+    caps: {
+      updateModelContext: { text: {} },
+      serverTools: {},
+      experimental: { 'doubao/modelContext': {}, 'doubao/ui': {} },
+    },
+    // No press behind the pick, as after an agent's edit reloads the view.
+    navigator: { userActivation: { isActive: false } },
+    name: 'Doubao',
+  })
+  assert.deepEqual([panel.handsOver(), panel.needsPress()], [false, false])
+  panel.send(pick(1))
+  await flush()
+  assert.equal(sent.length, 1)
+  assert.ok(sent[0].length >= 1)
+  for (const block of sent[0]) {
+    assert.equal(block.type, 'text')
+    assert.ok(block._meta['doubao/title'].length > 0)
+    assert.ok(!block.text.includes('/private/'))
+    assert.equal(JSON.parse(block.text).selectionId, 'id-1')
+  }
+  assert.deepEqual(status, ['sending', 'accepted'])
+  panel.send(null)
+  await flush()
+  assert.deepEqual(sent.at(-1), [])
+})
+
+test('豆包里刚打开的面板请求一次展开到侧栏，历史里重画的卡片不请求', async () => {
+  const caps = { experimental: { 'doubao/modelContext': {}, 'doubao/ui': {} } }
+  const asks = (view) => view.posted.filter((m) => m.method === 'ui/request-display-mode').length
+  const fresh = await host({ caps, context: { displayMode: 'inline' }, name: 'Doubao' })
+  assert.equal(asks(fresh), 0)
+  fresh.dispatch({
+    method: 'ui/notifications/tool-result',
+    params: { structuredContent: { requestedAt: Date.now() } },
+  })
+  fresh.dispatch({
+    method: 'ui/notifications/tool-result',
+    params: { structuredContent: { requestedAt: Date.now() } },
+  })
+  assert.equal(asks(fresh), 1)
+  const old = await host({ caps, context: { displayMode: 'inline' }, name: 'Doubao' })
+  old.dispatch({
+    method: 'ui/notifications/tool-result',
+    params: { structuredContent: { requestedAt: Date.now() - 120000 } },
+  })
+  assert.equal(asks(old), 0)
+  // Another host never gets the request on its own.
+  const other = await host({
+    caps: { updateModelContext: { text: {} }, serverTools: {} },
+    context: { displayMode: 'inline', availableDisplayModes: ['inline', 'fullscreen'] },
+  })
+  other.dispatch({
+    method: 'ui/notifications/tool-result',
+    params: { structuredContent: { requestedAt: Date.now() } },
+  })
+  assert.equal(asks(other), 0)
 })
 
 test('Claude 同时声明 Codex 式的槽位时仍按标准宿主处理：可内嵌、撑高、发可读文本', async () => {

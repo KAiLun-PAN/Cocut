@@ -1,6 +1,6 @@
 ---
 name: cocut-video-result
-description: Open the matching CoCut timeline beside this conversation (Browser pane in Claude, right browser in Codex) so picks travel with the next message, design its inspector from production frames and code, and link finished videos. 打开 CoCut、生成片段面板、调整选区或交付本地视频及 Blender 渲染时使用。
+description: Open the matching CoCut timeline beside this conversation (native panel in Codex and Doubao, Browser pane in Claude) so picks reach the message box, design its inspector from production frames and code, and link finished videos. 打开 CoCut、生成片段面板、调整选区或交付本地视频及 Blender 渲染时使用。
 ---
 
 ### CoCut 只是交互层
@@ -12,12 +12,12 @@ description: Open the matching CoCut timeline beside this conversation (Browser 
 ### 同一对话右侧打开
 
 - 用户说「打开 CoCut」、提及 @CoCut 或指定视频继续剪辑时，先确定目标。用 cocut_lab_link 传对应工程 project，首次导入本地视频传 path。只有未指定目标且上下文中没有在剪工程时才传空对象打开默认 Studio。不要拿其他工程替代。
-- 先用 cocut_lab_link 取得 project 和 launchUrl，同一对话里复用。然后在宿主自带的浏览器面板里打开，让剪辑台停在对话旁边。用户选中的内容会随下一条消息带给你，也可以拖进或粘贴进输入框。
-- Claude 桌面端：用能在浏览器面板（Browser pane）打开网址的工具打开 launchUrl，不要用外部浏览器。只有用户明确要“对话内面板”时才调用 cocut_lab_open，由本地视频创建的工程传 `{"path":"/video/<project>"}`，默认工程不传参数。
+- 先用 cocut_lab_link 取得 project 和 launchUrl，同一对话里复用。然后用能让选中内容进入输入框的方式打开。
+- Codex 和豆包：调用 cocut_lab_open。由本地视频创建的工程传 `{"path":"/video/<project>"}`，默认工程不传参数。剪辑台作为当前对话的面板打开，用户选中的片段、帧或画面区域会直接成为输入框里的引用。只有用户明确要浏览器时才用 open_in_codex 打开 launchUrl。
+- Claude 桌面端：用能在浏览器面板（Browser pane）打开网址的工具打开 launchUrl，不要用外部浏览器。选中的内容随下一条消息带入，也可以拖进输入框。只有用户明确要“对话内面板”时才调用 cocut_lab_open。
 - 用户用浏览器面板的「选择元素」点了 CoCut 页面里的引用条时，元素上的 `data-cocut-ref` 就是引用，照常用 cocut_lab_selection 读取。
-- Codex：调用 open_in_codex，传 `{"placement":"right","target":{"type":"browser","url":"完整 launchUrl"}}`，不传 threadId。
-- 都不支持时把工具返回的 Markdown 链接原样交给用户。不要打开其他工程、新对话或全局插件链接。
-- Codex 里只有明确要求原生面板才用 cocut_lab_video 传 project 或 path。查询、保存和更新进度都沿用当前 project，无需重新开窗。
+- 其他宿主：有自带浏览窗就在里面打开 launchUrl，没有就把工具返回的 Markdown 链接原样交给用户。不要打开其他工程、新对话或全局插件链接。
+- 交付新做好的本地视频并要直接打开时，Codex 和豆包可用 cocut_lab_video 传 path。查询、保存和更新进度都沿用当前 project，无需重新开窗。
 
 ### 让 Agent 从实际片段决定面板
 

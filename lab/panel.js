@@ -62,7 +62,22 @@ export async function ensureLab() {
     await rm(lock, { recursive: true, force: true })
   }
 }
+// Doubao starts its connectors with variables of its own. Its metadata keys
+// replace Codex's: it merges both sets and refuses a view whose display
+// modes disagree.
+export const startedByDoubao = (env = process.env) =>
+  env.COCUT_HOST === 'doubao' ||
+  /^com\.bot\.pc\.doubao(?:\.|$)/.test(env.__CFBundleIdentifier || '') ||
+  Object.keys(env).some((key) => key.startsWith('DOUBAO_'))
 export async function registerLabPanel(mcp) {
+  const doubao = startedByDoubao()
+  const entry = (type) =>
+    doubao
+      ? {
+          'doubao/ui': { entrypoints: [{ type }], preferredModelDisplayMode: 'fullscreen' },
+          'doubao/entrypoint-platforms': ['desktop'],
+        }
+      : { 'openai/ui': { entrypoints: [{ type }] } }
   // Capture both documents with the same modules as this server. Rereading
   // web/ after an in-place update mixes a new entry point with an old bundler.
   // Only the UI is cached. Each launch still reads the live project.
@@ -95,7 +110,14 @@ export async function registerLabPanel(mcp) {
         }
       })
   )
-  const launch = async ({ path } = {}) => {
+  // When the panel was asked for. A view redrawn later from the
+  // conversation's history can tell it is not the one just opened.
+  const stamped = (result) => {
+    result.structuredContent = { ...result.structuredContent, requestedAt: Date.now() }
+    return result
+  }
+  const launch = async (args) => stamped(await open(args))
+  const open = async ({ path } = {}) => {
     const linked = await binding()
     const id = path?.slice('/video/'.length)
     // The default Studio project has an ordinary ID and opens without a path.
@@ -120,11 +142,12 @@ export async function registerLabPanel(mcp) {
       {
         title: 'CoCut',
         description:
-          'Show CoCut inside the conversation, for hosts that render MCP Apps. Use it only when the user asks for the in-conversation panel. Otherwise open the launchUrl from cocut_lab_link in the host browser pane (Claude desktop: the Browser pane, Codex: the right browser), where the editor stays beside the chat. Pass path /video/<project> for a project that cocut_lab_link made from a local video, or nothing for the default project. The result also carries a plain link for hosts that draw no panel.',
+          'Show CoCut as a panel of this conversation. The default way to open the editor in Codex and Doubao: each pick then appears in the message box as a reference. Pass path "/video/<project>" for a project made from a local video, nothing for the default project. In the Claude desktop app open the launchUrl from cocut_lab_link in the Browser pane instead, unless the user asks for the in-conversation panel.',
         inputSchema: type === 'global' ? { path: videoRoute.optional() } : {},
         _meta: {
           ui: type === 'thread' ? { resourceUri: uri, visibility: ['app'] } : { resourceUri: resultUri },
-          'openai/ui': { entrypoints: [{ type }] },
+          ...(doubao ? { 'ui/resourceUri': type === 'thread' ? uri : resultUri } : {}),
+          ...entry(type),
         },
       },
       launch
@@ -132,40 +155,54 @@ export async function registerLabPanel(mcp) {
   }
   // A local launcher for the installed Lab, not a project import. The host
   // supplies an opaque handle. Never use a file name or content as a path.
-  mcp.registerTool(
-    'cocut_lab_shortcut',
-    {
-      title: 'CoCut',
-      description: 'Open the installed CoCut in this conversation.',
-      inputSchema: {
-        file: z.object({
-          name: z.string().regex(/^[^/\\\x00-\x1f]+\.cocutlab$/i),
-          resourceUri: z.string().min(1),
-        }),
+  if (!doubao)
+    mcp.registerTool(
+      'cocut_lab_shortcut',
+      {
+        title: 'CoCut',
+        description: 'Open the installed CoCut in this conversation.',
+        inputSchema: {
+          file: z.object({
+            name: z.string().regex(/^[^/\\\x00-\x1f]+\.cocutlab$/i),
+            resourceUri: z.string().min(1),
+          }),
+        },
+        _meta: {
+          ui: { resourceUri: uri, visibility: ['app'] },
+          'openai/ui': { entrypoints: [{ type: 'file', extensions: ['.cocutlab'] }] },
+        },
       },
-      _meta: {
-        ui: { resourceUri: uri, visibility: ['app'] },
-        'openai/ui': { entrypoints: [{ type: 'file', extensions: ['.cocutlab'] }] },
-      },
-    },
-    launch
-  )
+      launch
+    )
+  // The view declares its display modes before it has met the host.
+  const hosted = (html) => (doubao ? html.replace('<html', '<html data-cocut-host="doubao"') : html)
   const view = async (url) => {
     return {
       contents: [
         {
           uri: url.href,
           mimeType,
-          text: url.href.startsWith('ui://cocut-lab/result-') ? resultHtml : panelHtml,
-          _meta: {
-            // Hosts with a side pane open the editor there, as Codex does.
-            ui: {
-              csp: { resourceDomains: ['blob:'] },
-              availableDisplayModes: ['inline', 'fullscreen'],
-              preferredDisplayMode: 'fullscreen',
-            },
-            'openai/ui': { availableDisplayModes: ['fullscreen'], preferredDisplayMode: 'fullscreen' },
-          },
+          text: hosted(url.href.startsWith('ui://cocut-lab/result-') ? resultHtml : panelHtml),
+          _meta: doubao
+            ? {
+                ui: { csp: { resourceDomains: ['blob:'] }, permissions: { clipboardWrite: {} } },
+                // The card in the conversation expands into Doubao's side pane.
+                'doubao/ui': {
+                  availableDisplayModes: ['inline', 'fullscreen'],
+                  preferredDisplayMode: 'fullscreen',
+                  inlineExpansion: 'sidebar',
+                  preferredSidebarWidth: 1080,
+                },
+              }
+            : {
+                // Hosts with a side pane open the editor there, as Codex does.
+                ui: {
+                  csp: { resourceDomains: ['blob:'] },
+                  availableDisplayModes: ['inline', 'fullscreen'],
+                  preferredDisplayMode: 'fullscreen',
+                },
+                'openai/ui': { availableDisplayModes: ['fullscreen'], preferredDisplayMode: 'fullscreen' },
+              },
         },
       ],
     }

@@ -97,6 +97,7 @@ export async function recordPanel(home, body = {}) {
     message: word(body.message),
     host: body.host && { name: word(body.host.name), version: word(body.host.version) },
     capabilities: words(body.capabilities),
+    extensions: words(body.extensions),
     context: words(body.context),
     displayMode: word(body.displayMode),
     modes: words(body.modes),
