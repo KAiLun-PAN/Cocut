@@ -147,7 +147,8 @@ export function createNative(references, boundId = null) {
     // Doubao moves a card to its side pane on request and does not always
     // list that mode, so the way out of the card is offered there regardless.
     const wider = room.modes?.includes('fullscreen') || doubao()
-    if (inline && wider && !button && document.body?.append) {
+    const card = inline || (doubao() && displayMode !== 'fullscreen')
+    if (card && wider && !button && document.body?.append) {
       button = room.button = document.createElement('button')
       button.className = 'primary hostExpand'
       button.textContent = '在侧边展开'
@@ -164,7 +165,7 @@ export function createNative(references, boundId = null) {
         document.body.append(button)
       }
     }
-    if (button) button.hidden = !inline
+    if (button) button.hidden = !card
     expandNew()
   }
   // Doubao mounts a new editor as a card in the conversation. Ask once for
@@ -172,10 +173,15 @@ export function createNative(references, boundId = null) {
   // is only being redrawn from the conversation's history.
   let requestedAt
   function expandNew() {
-    if (expandNew.asked || !doubao() || !requestedAt || displayMode !== 'inline') return
+    // Doubao does not always say a new card is inline. Anything short of the
+    // side pane counts.
+    // Moving a view while it is still loading leaves it blank. Wait for it.
+    if (!expandNew.ready) return
+    if (expandNew.asked || !doubao() || !requestedAt || displayMode === 'fullscreen') return
     const age = Date.now() - requestedAt
     requestedAt = undefined
-    if (age < 0 || age > 30000) return
+    // A cold start of the host can take most of a minute before the view runs.
+    if (age < 0 || age > 90000) return
     expandNew.asked = true
     rpc('ui/request-display-mode', { mode: 'fullscreen' })
       .then((r) => {
@@ -748,6 +754,8 @@ export function createNative(references, boundId = null) {
     })
     if (hasStudio) mode = 'studio/'
     await load()
+    expandNew.ready = true
+    expandNew()
     blocked = false
     changed(init.hostContext?.[slot])
     if (restore && !init.hostContext?.[slot]?.content?.length) {

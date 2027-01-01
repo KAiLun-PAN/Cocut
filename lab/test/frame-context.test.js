@@ -404,7 +404,7 @@ test('豆包里刚打开的面板请求一次展开到侧栏，历史里重画�
   const old = await host({ caps, context: { displayMode: 'inline' }, name: 'Doubao' })
   old.dispatch({
     method: 'ui/notifications/tool-result',
-    params: { structuredContent: { requestedAt: Date.now() - 120000 } },
+    params: { structuredContent: { requestedAt: Date.now() - 300000 } },
   })
   assert.equal(asks(old), 0)
   // Another host never gets the request on its own.

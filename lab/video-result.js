@@ -349,7 +349,10 @@ async function linkResult(video) {
 }
 export async function launchVideo(input) {
   const { directory, ...video } = await openVideoResult(input)
-  return { ...(await linkResult(video)), _meta: { 'cocut/video': video.project } }
+  const result = await linkResult(video)
+  // When it was asked for, so a panel drawn for it can tell it is new.
+  result.structuredContent.requestedAt = Date.now()
+  return { ...result, _meta: { 'cocut/video': video.project } }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

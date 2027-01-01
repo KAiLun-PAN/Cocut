@@ -10,7 +10,7 @@ import { latestReference, settled } from './attach.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
-import { registerLabPanel, resultUri } from './panel.js'
+import { registerLabPanel, resultUri, startedByDoubao } from './panel.js'
 import { ensureBrowser } from './browser-links.js'
 import {
   inVideoProject,
@@ -34,7 +34,67 @@ const instructions =
   'For each finished local movie include the link Markdown next to the video, with verified Blender details, without opening anything. Skip inputs, temporary or remote files and opt-outs. ' +
   'The user points at clips, frames or regions by picking them in the editor. A message may carry a CoCut reference with project and selectionId: pasted or dragged in by the user, added by the host, or as data-cocut-ref on an element the user picked from the page. Read it with cocut_lab_selection before editing and change only what was asked. A reference stays valid after later picks and edits. When the user points at what they picked (“选中的这段”, “这里”) and no reference arrived, call cocut_lab_selection with no selectionId to read what is selected now. ' +
   'When the user points at something you rendered yourself, change it in the tool that made it, render again and hand back a new link. Inspect actual frames and production code to choose relevant per-clip fields and presets via cocut_lab_controls, including source-only adjustments for linked Blender footage. cocut_lab_scene is optional: use it only for small overlays the user wants to keep adjusting by hand.'
-const mcp = new McpServer({ name: 'cocut-lab', title: 'CoCut', version: '0.9.9' }, { instructions })
+// Doubao lists a connector as an app of its own, and offers its panel to the
+// model, only when the server says it has one.
+const doubao = app && startedByDoubao()
+const mcp = new McpServer(
+  { name: 'cocut-lab', title: 'CoCut', version: '0.9.9' },
+  {
+    instructions:
+      instructions +
+      (doubao
+        ? ' In Doubao: open the editor only with cocut_lab_open (or cocut_lab_video for a new local file). It appears in the side pane of this conversation. Never open the link in a browser, a web view or with a shell command: a web page cannot put picks in the message box. Open it once per conversation for a project. After that, edits and new versions refresh the same panel, so do not call cocut_lab_open again for it.'
+        : ''),
+    ...(doubao
+      ? {
+          capabilities: {
+            experimental: { 'com.doubao/ui': { version: 1 } },
+            extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } },
+          },
+        }
+      : {}),
+  }
+)
+// Some hosts pick a connector's tools by searching their names and
+// descriptions in the user's language. Lead each one with what it does in
+// Chinese, and keep the working details that follow.
+const zh = {
+  cocut_lab_link: ['', '为本地视频或已有工程准备 CoCut 视频剪辑台的入口，不打开窗口。'],
+  cocut_lab_open: [
+    '',
+    '打开 CoCut 视频剪辑台：在当前对话里显示剪辑面板，用户选中的片段、帧或画面区域会成为引用。',
+  ],
+  cocut_lab_panel: ['', '在当前对话里显示 CoCut 视频剪辑台面板。'],
+  cocut_lab_shortcut: ['', '在当前对话里打开已安装的 CoCut 视频剪辑台。'],
+  cocut_lab_video: ['', '用 CoCut 剪辑一个本地视频文件：在当前对话的剪辑面板里打开它。'],
+  cocut_lab_editor: ['CoCut 面板数据通道', 'CoCut 剪辑面板自己读取和保存工程数据的通道。'],
+  cocut_lab_selection: ['读取 CoCut 选区', '读取用户在 CoCut 剪辑台里选中的片段、帧或画面区域。'],
+  cocut_lab_edit: [
+    '修改选中的片段',
+    '按用户要求修改 CoCut 里选中的片段，例如字幕文字、音量、位置、缩放和时长，保存为新版本。',
+  ],
+  cocut_lab_propose: ['提交修改提案', '为可编辑的工程副本提交一条可撤销的修改提案。'],
+  cocut_lab_export: ['导出视频', '把 CoCut 工程导出成视频、动图或音频文件，可选格式、清晰度和体积上限。'],
+  cocut_lab_status: ['查看工程和导出进度', '查看 CoCut 工程的最新版本和导出进度、导出文件位置。'],
+  cocut_lab_progress: ['显示处理进度', '在 CoCut 时间线上标出正在处理的片段和进度。'],
+  cocut_lab_scene: ['', '读取或修改 CoCut 画面里的文字、图形等可编辑元素。'],
+  cocut_lab_controls: ['', '为 CoCut 里选中的片段设计右上角的调节面板。'],
+  cocut_lab_undo: ['撤销', '撤销 CoCut 工程的上一步修改。'],
+  cocut_lab_redo: ['重做', '重做 CoCut 工程刚撤销的修改。'],
+}
+const register = mcp.registerTool.bind(mcp)
+mcp.registerTool = (name, config, handler) => {
+  const [title, lead] = zh[name] || []
+  return register(
+    name,
+    {
+      ...config,
+      ...(title && !config.title ? { title } : {}),
+      ...(lead ? { description: lead + ' ' + config.description } : {}),
+    },
+    handler
+  )
+}
 const bound = app || !process.env.COCUT_LAB || !!(await binding())
 if (bound)
   mcp.registerTool(
@@ -60,7 +120,12 @@ if (app) {
         'Open a finished local video as a CoCut panel of this conversation (Codex, Doubao). For delivery without opening anything use cocut_lab_link instead. Provide path (absolute local movie), optional name and optional blender {path: absolute .blend file, fps, frameStart, offsetSeconds, shot}. To reopen a saved timeline pass only project once and skip cocut_lab_open. Keep the returned launchUrl as the clickable editing link. Retains original sound and duration, never uploads media or rebinds the default project. Use project with selection, edit and status.',
       inputSchema: videoInput,
       annotations: { destructiveHint: false, openWorldHint: false },
-      _meta: { ui: { resourceUri: resultUri } },
+      _meta: {
+        ui: { resourceUri: resultUri },
+        ...(doubao
+          ? { 'ui/resourceUri': resultUri, 'doubao/ui': { preferredModelDisplayMode: 'fullscreen' } }
+          : {}),
+      },
     },
     launchVideo
   )
