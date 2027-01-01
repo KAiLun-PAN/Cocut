@@ -1,5 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
   <title>CoCut</title>
-  <rect width="100" height="100" rx="22" fill="#141416"/>
-  <path transform="translate(4 4) scale(.92)" fill="#faf9f6" d="M14 9Q13 7 16 8L92 44Q95 45 92 47L9 93Q7 94 9 91C39 49 40 37 14 9Z"/>
+  <style>
+    path { fill: #141416 }
+    @media (prefers-color-scheme: dark) { path { fill: #faf9f6 } }
+  </style>
+  <path fill="#141416" d="M14 9Q13 7 16 8L92 44Q95 45 92 47L9 93Q7 94 9 91C39 49 40 37 14 9Z"/>
 </svg>

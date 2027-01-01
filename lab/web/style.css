@@ -160,9 +160,11 @@ header {
   font-synthesis: none;
   gap: 6px;
 }
-.brand img {
-  width: 25px;
-  height: 25px;
+.brand svg {
+  width: 23px;
+  height: 23px;
+  fill: currentColor;
+  stroke: none;
 }
 #project {
   position: absolute;
