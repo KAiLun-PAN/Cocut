@@ -1,14 +1,16 @@
+import { uploadStudioMedia, upload } from './import-media.js'
+import { sceneFromPage } from './scene-store.js'
 import { startExport, studioProgress } from './export.js'
 import { commitStudio, submitManual } from './writeback.js'
-import { studio, binding, studioFocus, studioSelection } from './studio.js'
+import { studio, binding, studioFocus, studioSelection, home } from './studio.js'
+import { recordPanel } from './attach.js'
 import { ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { randomUUID, createHash } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
-import { mkdtemp, appendFile, rm, readFile } from 'node:fs/promises'
-import { createReadStream, existsSync } from 'node:fs'
-import { request, endpoint, root } from './bridge.js'
+import { readFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { request, root } from './bridge.js'
 import { createNative } from './native.js'
 import { still } from './still.js'
 import { cleanFrame } from './clean-frame.js'
@@ -18,7 +20,7 @@ import { inVideoProject } from './video-result.js'
 export async function appHtml(createTransport = createNative, boundId = null) {
   const web = (name) => readFile(join(import.meta.dirname, 'web', name), 'utf8')
   const html = await web('index.html')
-  const styles = ['style.css', 'caption.css', 'drag.css']
+  const styles = ['style.css', 'caption.css', 'drag.css', 'v2.css']
   const css = (await Promise.all(styles.map(web))).join('\n')
   const icon = await readFile(join(import.meta.dirname, '../public/cocut.svg'), 'base64')
   // Local named imports may wrap over several lines after formatting.
@@ -43,6 +45,11 @@ export async function appHtml(createTransport = createNative, boundId = null) {
         'caption.js',
         'zoom.js',
         'player.js',
+        'scene.js',
+        'scene-render.js',
+        'v2.js',
+        'drop-media.js',
+        'controls.js',
         'app.js',
       ].map(web)
     )
@@ -67,6 +74,7 @@ export async function appHtml(createTransport = createNative, boundId = null) {
   return html
     .replaceAll('cocut.svg', 'data:image/svg+xml;base64,' + icon)
     .replace('<link rel="stylesheet" href="caption.css" />', '')
+    .replace('<link rel="stylesheet" href="v2.css" />', '')
     .replace('<link rel="stylesheet" href="drag.css" />', '')
     .replace('<link rel="stylesheet" href="style.css" />', () => '<style>' + css + '</style>')
     .replace(
@@ -74,56 +82,54 @@ export async function appHtml(createTransport = createNative, boundId = null) {
       () => '<script>' + script.replace(/<\/script/gi, '<\\/script') + '</script>'
     )
 }
-const uploads = new Map()
-async function upload({ token, at, done, data, name, type }) {
-  if (!token && at === 0 && uploads.size < 4) {
-    const dir = await mkdtemp(join(tmpdir(), 'cocut-upload-'))
-    token = randomUUID()
-    const dispose = () => {
-      uploads.delete(token)
-      return rm(dir, { recursive: true, force: true })
-    }
-    uploads.set(token, { dispose, file: join(dir, 'media'), offset: 0, name, type })
-  }
-  const u = uploads.get(token)
-  if (!u || u.busy || at !== u.offset || u.name !== name || u.type !== type) throw Error('请重新导入素材')
-  clearTimeout(u.timer)
-  u.busy = true
-  try {
-    const bytes = Buffer.from(data, 'base64')
-    if (!bytes.length || at + bytes.length > 512 * 1024 * 1024) throw Error('素材大小无效')
-    await appendFile(u.file, bytes)
-    u.offset += bytes.length
-    if (!done) {
-      u.timer = setTimeout(u.dispose, 120000).unref()
-      u.busy = false
-      return { token }
-    }
-    const res = await fetch(endpoint() + 'upload?' + new URLSearchParams({ name, type }), {
-      method: 'POST',
-      redirect: 'error',
-      headers: { 'X-Cocut': '1', 'Content-Length': String(u.offset) },
-      body: createReadStream(u.file),
-      duplex: 'half',
-    })
-    const item = await res.json()
-    if (!res.ok) throw Error(item.error)
-    return item
-  } finally {
-    if (u.busy) await u.dispose()
-  }
-}
 function resource(url, value) {
   return { contents: [{ uri: url.href, mimeType: 'application/json', text: JSON.stringify(value) }] }
 }
 export function registerEditor(mcp, ensureLab, boundId = null) {
-  const template = (path) => new ResourceTemplate('cocut-lab://editor/' + path, { list: undefined })
+  // The view reads the same data two ways: as resources where the host lets
+  // a view read them (Codex), and through cocut_lab_editor's read route where
+  // a view may only call tools (Claude desktop and other MCP Apps hosts).
+  const base = 'cocut-lab://editor/'
+  const routes = []
+  const share = (name, path, meta, handler) => {
+    const keys = []
+    const shape = path.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{(\w+)\}/g, (_, key) => {
+      keys.push(key)
+      return '([^/]+)'
+    })
+    routes.push({ match: new RegExp('^' + shape + '$'), keys, handler })
+    mcp.registerResource(name, new ResourceTemplate(base + path, { list: undefined }), meta, handler)
+  }
+  async function readPath(path) {
+    if (typeof path !== 'string' || path.length > 2048 || /[?#\s]/.test(path)) throw Error('未找到资源')
+    for (const { match, keys, handler } of routes) {
+      const found = match.exec(path)
+      if (!found) continue
+      const params = Object.fromEntries(keys.map((key, i) => [key, found[i + 1]]))
+      return (await handler(new URL(base + path), params)).contents[0].text
+    }
+    throw Error('未找到资源')
+  }
+  // A host that carries a view's calls slowly gets several answers in one.
+  async function readPaths({ path, paths }) {
+    if (paths === undefined) return readPath(path)
+    if (!Array.isArray(paths) || !paths.length || paths.length > 32) throw Error('未找到资源')
+    const rows = await Promise.all(
+      paths.map((item) =>
+        readPath(item).then(
+          (text) => ({ text }),
+          (e) => ({ error: e.message })
+        )
+      )
+    )
+    return JSON.stringify(rows)
+  }
   const json = { mimeType: 'application/json' }
   const state = async () => {
     const s = await request('state')
     return { ...s, stamp: createHash('sha256').update(JSON.stringify(s)).digest('hex') }
   }
-  mcp.registerResource('Lab state', template('{name}'), json, async (url, { name }) => {
+  share('CoCut state', '{name}', json, async (url, { name }) => {
     if (boundId) {
       if (name === 'binding') return resource(url, true)
       throw Error('仅支持当前 Studio 工程')
@@ -139,9 +145,9 @@ export function registerEditor(mcp, ensureLab, boundId = null) {
   // One editor implementation for the default Studio and each independent
   // video tab. The Studio file viewer can only access its original binding.
   function studioResource(name, path, handler) {
-    mcp.registerResource(name, template(path), json, handler)
+    share(name, path, json, handler)
     if (!boundId)
-      mcp.registerResource('Video ' + name, template('video/{project}/' + path), json, (url, params) =>
+      share('Video ' + name, 'video/{project}/' + path, json, (url, params) =>
         inVideoProject(params.project, () => handler(url, params), true)
       )
   }
@@ -197,69 +203,54 @@ export function registerEditor(mcp, ensureLab, boundId = null) {
     }
   )
   if (!boundId) {
-    mcp.registerResource('Lab changes', template('changed/{stamp}'), json, async (url, { stamp }) =>
+    share('CoCut changes', 'changed/{stamp}', json, async (url, { stamp }) =>
       resource(url, stamp !== (await state()).stamp)
     )
-    mcp.registerResource(
-      'Lab preview',
-      template('media/{file}/{index}'),
-      json,
-      async (url, { file, index }) => resource(url, await preview(decodeURIComponent(file), Number(index)))
+    share('CoCut preview', 'media/{file}/{index}', json, async (url, { file, index }) =>
+      resource(url, await preview(decodeURIComponent(file), Number(index)))
     )
+  }
+  const chunk = z.object({
+    token: z.string().uuid().optional(),
+    at: z.number().int().nonnegative(),
+    name: z.string().max(512),
+    type: z.string().max(128),
+    data: z.string().max(262144),
+    done: z.boolean(),
+  })
+  const commands = {
+    'studio-focus': studioFocus,
+    'studio-undo': (body) => commitStudio(body, 'undo'),
+    'studio-redo': (body) => commitStudio(body, 'redo'),
+    'studio-manual': submitManual,
+    'studio-export': startExport,
+    'studio-scene': sceneFromPage,
+    'studio-upload': uploadStudioMedia,
+    'studio-trace': (body) => recordPanel(home, body),
   }
   mcp.registerTool(
     'cocut_lab_editor',
     {
-      description: 'Handle user interactions in the CoCut Lab editor.',
+      description:
+        "The CoCut panel's own channel: reads timeline data for display (route read) and saves what the user does in the panel.",
       inputSchema: {
-        route: z.enum([
-          'action',
-          'export',
-          'upload',
-          'studio-focus',
-          'studio-undo',
-          'studio-redo',
-          'studio-manual',
-          'studio-export',
-        ]),
+        route: z.enum(['read', 'action', 'export', 'upload', ...Object.keys(commands)]),
         body: z.record(z.string(), z.unknown()),
       },
       _meta: { ui: { visibility: ['app'] } },
     },
     async ({ route, body }) =>
-      inVideoProject(!boundId && route.startsWith('studio-') ? body.project : undefined, async () => {
-        if (
-          boundId &&
-          (body.project !== boundId ||
-            !['studio-focus', 'studio-undo', 'studio-redo', 'studio-manual', 'studio-export'].includes(
-              route
-            ))
-        )
-          throw Error('仅支持当前 Studio 工程')
-        const result =
-          route === 'studio-export'
-            ? await startExport(body)
-            : route === 'studio-manual'
-              ? await submitManual(body)
-              : route === 'studio-undo' || route === 'studio-redo'
-                ? await commitStudio(body, route.slice(7))
-                : route === 'studio-focus'
-                  ? await studioFocus(body)
-                  : route === 'upload'
-                    ? await upload(
-                        z
-                          .object({
-                            token: z.string().uuid().optional(),
-                            at: z.number().int().nonnegative(),
-                            name: z.string().max(512),
-                            type: z.string().max(128),
-                            data: z.string().max(262144),
-                            done: z.boolean(),
-                          })
-                          .parse(body)
-                      )
-                    : await request(route, body)
-        return { content: [{ type: 'text', text: JSON.stringify(result) }] }
-      })
+      route === 'read'
+        ? { content: [{ type: 'text', text: await readPaths(body) }] }
+        : inVideoProject(!boundId && route.startsWith('studio-') ? body.project : undefined, async () => {
+            if (boundId && (body.project !== boundId || !route.startsWith('studio-')))
+              throw Error('仅支持当前 Studio 工程')
+            const result = commands[route]
+              ? await commands[route](body)
+              : route === 'upload'
+                ? await upload(chunk.parse(body))
+                : await request(route, body)
+            return { content: [{ type: 'text', text: JSON.stringify(result) }] }
+          })
   )
 }

@@ -1,3 +1,5 @@
+import { sceneLang } from './scene.js'
+
 // All time is in project frames. Endpoints are exclusive, never rounded seconds.
 export function fps(rate) {
   const [n, d = 1] = rate.split('/').map(Number)
@@ -18,6 +20,32 @@ export const stamp = (a, b, rate) => time(a, rate) + ' – ' + time(b, rate)
 export function overlap(c, a, b) {
   return c.at < b && c.at + c.frames > a
 }
+// The standalone Lab also serves this module directly, without the Studio
+// bundle. Keep the accepted IDs in sync with public/multitrack.js.
+export function studioLayer(track, family) {
+  return (
+    typeof track === 'string' && /^[va](?:[2-9]|[1-9]\d)$/.test(track) && (!family || track[0] === family)
+  )
+}
+export function freeLayerLane(tracks, family) {
+  const used = new Set(tracks.map((t) => t.id))
+  for (let i = 2; i <= 99; i++) if (!used.has(family + i)) return family + i
+}
+// Compare at the inspector's precision. Reapplying the same position (or
+// resetting an already centred subtitle) must not enqueue an empty edit.
+export function captionPositionChange(clips, clip, defaults, { x, y, all, reset }) {
+  const rounded = (n) => Math.round(n * 10000) / 10000
+  const changed = clips.some(
+    (line) =>
+      line.type === 'caption' &&
+      line.track === clip.track &&
+      (all || line.id === clip.id) &&
+      (rounded(line.x ?? defaults.x) !== rounded(x) || rounded(line.y ?? defaults.y) !== rounded(y))
+  )
+  if (!changed) return {}
+  return reset ? { reset: true, all } : { x: rounded(x), y: rounded(y), all }
+}
+
 export function rangeOf(c, range) {
   const a = Math.max(c.at, range?.[0] ?? c.at),
     b = Math.min(c.at + c.frames, range?.[1] ?? Infinity)
@@ -101,7 +129,7 @@ export function bindFrameRegion(stage, { begin, submit, pick }) {
     consumed = true
     if (e.target !== stage) return
     e.preventDefault()
-    const context = begin()
+    const context = begin(e)
     if (!context) return
     if (e.isTrusted) stage.setPointerCapture(e.pointerId)
     drag = { context, start: e, bounds: stage.getBoundingClientRect() }
@@ -156,8 +184,99 @@ function videoResultRange(project, start, end) {
   return { file: result.file, blender: { ...b, start: map(start), endExclusive: map(end - 1) + 1 } }
 }
 
-export function selection(project, picks, frame, region) {
+// A bin selection may never have been placed on a track. Its in/out points
+// use the project clock, but are bounded by the source, not the current cut.
+function selectedAsset(project, pick) {
+  if (
+    !pick ||
+    typeof pick.id !== 'string' ||
+    !pick.id ||
+    Object.keys(pick).some((k) => !['id', 'from', 'frames'].includes(k))
+  )
+    throw Error('素材选区无效')
+  const m = project.assets.find((a) => a.id === pick.id && !a.insertSource)
+  if (!m) throw Error('素材已变化，请重新选择')
+  const asset = { id: m.id, name: m.name || m.id, kind: m.kind, revision: m.revision ?? project.revision }
+  const whole = pick.from === undefined && pick.frames === undefined
+  if (m.kind === 'image') {
+    if (!whole) throw Error('图片素材没有时间范围')
+    return asset
+  }
+  const from = whole ? 0 : pick.from
+  const frames = whole ? m.frames : pick.frames
+  const endExclusive = from + frames
+  if (
+    ![from, frames, endExclusive, m.frames].every(Number.isSafeInteger) ||
+    from < 0 ||
+    frames < 1 ||
+    endExclusive > m.frames
+  )
+    throw Error('素材时间范围无效')
+  return { ...asset, from, frames, endExclusive, time: stamp(from, endExclusive, project.rate) }
+}
+
+// Only IDs cross the write boundary. Derive names, text and timing from the
+// saved project so an old panel cannot attach a different version's objects.
+function selectedElements(project, ids, frame, region) {
+  if (
+    !project.studio ||
+    !Number.isSafeInteger(frame) ||
+    region !== undefined ||
+    !Array.isArray(ids) ||
+    !ids.length ||
+    ids.length > 64 ||
+    new Set(ids).size !== ids.length
+  )
+    throw Error('请重新点选画面元素')
+  const parsed = sceneLang.read(project.edit?.liteScene || '')
+  const rate = fps(project.rate)
+  return ids.map((id) => {
+    const el = parsed.ok && parsed.elements.find((v) => v.id === id)
+    if (!el || el.now.pickable === false) throw Error('画面元素已变化，请重新选择')
+    const { clip, at } = el.scene.opts
+    const c = clip && project.clips.find((v) => v.id === clip)
+    if (clip && (!c || project.tracks.some((t) => t.id === c.track && (t.hidden || t.locked))))
+      throw Error('画面片段已变化，请重新选择')
+    const origin = c ? c.at : at?.[0] * rate
+    const span = Array.isArray(el.now.at) ? el.now.at : []
+    const start = Math.max(0, Math.ceil(origin + Math.max(0, span[0] || 0) * rate - 1e-7))
+    const endExclusive = Math.min(
+      project.frames,
+      c ? c.at + c.frames : Math.ceil(at?.[1] * rate - 1e-7),
+      Number.isFinite(span[1]) ? Math.ceil(origin + span[1] * rate - 1e-7) : Infinity
+    )
+    if (el.now.hidden) throw Error('元素已隐藏')
+    if (!(start <= frame && frame < endExclusive)) throw Error('元素不在当前画面')
+    const name = [el.props.edit, el.props.name, sceneLang.kinds[el.type]?.name, id].find(
+      (s) => typeof s === 'string' && s.trim()
+    )
+    return { id, name, type: el.type, scene: el.scene.name, clip, text: el.text, start, endExclusive }
+  })
+}
+export function selection(project, picks, frame, region, assetPick, elements) {
   const { rate, revision, id } = project
+  const identity = {
+    project: id,
+    ...(project.studio ? { version: project.version, projectName: project.name, origin: 'studio' } : {}),
+    revision,
+    rate,
+  }
+  if (assetPick !== undefined) {
+    if (elements !== undefined) throw Error('请单独选择素材')
+    if (
+      frame !== undefined ||
+      region !== undefined ||
+      (picks !== undefined &&
+        (!picks || typeof picks !== 'object' || Array.isArray(picks) || Object.keys(picks).length))
+    )
+      throw Error('素材与时间线不能同时引用')
+    return {
+      ...identity,
+      unit: 'source frames [start,endExclusive)',
+      asset: selectedAsset(project, assetPick),
+      items: [],
+    }
+  }
   if (region !== undefined && frame === undefined) throw Error('画面区域需要指定单帧')
   // Resolve a frame against this revision on the server. Client-provided
   // picks cannot add an off-screen clip or expand a one-frame reference.
@@ -211,6 +330,7 @@ export function selection(project, picks, frame, region) {
       clip: c.id,
       track: track.name,
       trackId: c.track,
+      role: c.role,
       locked: track.locked,
       type: c.type,
       name: c.name,
@@ -247,11 +367,9 @@ export function selection(project, picks, frame, region) {
     }
   })
   return {
-    project: id,
-    ...(project.studio ? { version: project.version, projectName: project.name, origin: 'studio' } : {}),
-    revision,
-    rate,
+    ...identity,
     unit: 'project frames [start,endExclusive)',
+    ...(elements !== undefined ? { elements: selectedElements(project, elements, frame, region) } : {}),
     ...(frame !== undefined
       ? {
           frame: {
@@ -286,15 +404,106 @@ export function restoreSelection(p, saved) {
       frame === undefined
         ? Object.fromEntries(saved.items.map((i) => [i.clip, [i.timeline.start, i.timeline.endExclusive]]))
         : undefined
-    const live = selection(p, picks, frame, saved.frame?.region)
+    const assetPick =
+      saved.asset === undefined
+        ? undefined
+        : { id: saved.asset.id, from: saved.asset.from, frames: saved.asset.frames }
+    const live = selection(
+      p,
+      picks,
+      frame,
+      saved.frame?.region,
+      assetPick,
+      saved.elements?.map((e) => e.id)
+    )
     if (
       live.rate === saved.rate &&
+      live.unit === saved.unit &&
+      JSON.stringify(live.elements) === JSON.stringify(saved.elements) &&
+      JSON.stringify(live.asset) === JSON.stringify(saved.asset) &&
       JSON.stringify(live.frame) === JSON.stringify(saved.frame) &&
       JSON.stringify(live.items) === JSON.stringify(saved.items)
     )
       return saved
   } catch {
     // A missing clip or malformed saved range is a stale reference.
+  }
+}
+// A reference pasted into a conversation outlives the next click and the next
+// edit. Follow the same clips into the current version, or report nothing.
+// Never fall back to a different clip that happens to reuse the old ID.
+export function rebaseSelection(p, saved) {
+  if (
+    !saved?.selectionId ||
+    saved.project !== p.id ||
+    saved.rate !== p.rate ||
+    !Number.isSafeInteger(saved.updated) ||
+    saved.updated > Date.now() ||
+    !Array.isArray(saved.items)
+  )
+    return
+  const { selectionId, updated } = saved
+  const finish = (s) => ({
+    ...s,
+    selectionId,
+    updated,
+    ...(saved.version !== s.version ? { rebasedFrom: saved.rebasedFrom ?? saved.version } : {}),
+  })
+  const same = (c, i) =>
+    c.track === i.trackId && c.type === i.type && (c.metadata?.cue ?? null) === (i.metadata?.cue ?? null)
+  const locate = (i) => {
+    const c = p.clips.find((c) => c.id === i.clip)
+    const timed = i.metadata?.cue != null
+    if (c && same(c, i) && (!timed || c.metadata?.index === i.metadata?.index)) return c
+    // Trimming the main track renumbers captions. The cue remains the anchor.
+    const matches = timed ? p.clips.filter((c) => same(c, i)) : []
+    if (matches.length === 1) return matches[0]
+    throw Error('片段已变化')
+  }
+  // Source offset of a media clip at the start of its placement.
+  const origin = (i) => i.source && i.source.start - (i.timeline.start - i.clipBounds.start)
+  try {
+    if (saved.asset) {
+      const { id, revision, from, frames } = saved.asset
+      const live = selection(p, undefined, undefined, undefined, { id, from, frames })
+      return live.asset.revision === revision ? finish(live) : undefined
+    }
+    if (saved.frame) {
+      const main = saved.items.find((i) => i.trackId === 'v1')
+      let at = saved.frame.at
+      if (main) {
+        const c = locate(main)
+        at = c.at + main.source.start - c.from
+        if (at < c.at || at >= c.at + c.frames) return
+      }
+      return finish(
+        selection(
+          p,
+          undefined,
+          at,
+          saved.frame.region,
+          undefined,
+          saved.elements?.map((e) => e.id)
+        )
+      )
+    }
+    if (!saved.items.length) return
+    const picks = {}
+    for (const i of saved.items) {
+      const c = locate(i)
+      const { start, endExclusive } = i.clipBounds
+      if (Object.hasOwn(picks, c.id)) return
+      if (i.timeline.start === start && i.timeline.endExclusive === endExclusive) picks[c.id] = null
+      else {
+        // A partial range only survives a move. After a trim it is ambiguous.
+        if (c.frames !== endExclusive - start || (c.asset && i.source && c.from !== origin(i))) return
+        const shift = c.at - start
+        picks[c.id] = [i.timeline.start + shift, i.timeline.endExclusive + shift]
+      }
+    }
+    return finish(selection(p, picks))
+  } catch {
+    // Removed clips cannot be recovered. The user picks again.
   }
 }
 export const find = (list, id) => {
@@ -567,8 +776,7 @@ export function dragPlan(p, c, { edge = '', delta, playhead, tolerance = 0, trac
 }
 function canChangeTrack(p, c, track) {
   if (c.track === track) return true
-  if (p.studio)
-    return /^(v[23]|a[23])$/.test(c.track) && /^(v[23]|a[23])$/.test(track) && c.track[0] === track[0]
+  if (p.studio) return studioLayer(c.track) && studioLayer(track, c.track[0])
   const from = p.tracks.find((t) => t.id === c.track),
     to = p.tracks.find((t) => t.id === track)
   return !!from?.type && from.type === to?.type
@@ -631,8 +839,8 @@ export function placementPlan(p, media, range, { track, pointer, playhead, toler
   let error
   if (lane?.locked || lane?.hidden) error = '轨道已锁定或隐藏'
   else if (p.studio) {
-    if (primary && media.id !== 'main') error = audio ? '请拖到音频轨' : '请拖到 V2 或 V3 画面轨'
-    if (!primary && !(sound && /^a[23]$/.test(track)) && !(!audio && /^v[23]$/.test(track)))
+    if (primary && media.id !== 'main') error = audio ? '请拖到音频轨' : '请拖到叠加画面轨'
+    if (!primary && !(sound && studioLayer(track, 'a')) && !(!audio && studioLayer(track, 'v')))
       error = audio ? '请拖到音频轨' : '请拖到画面轨'
   } else if (track && lane?.type !== media.type) error = '请拖到同类型轨道或新轨道'
   if (
@@ -672,4 +880,215 @@ export function placementPlan(p, media, range, { track, pointer, playhead, toler
   if (!fits(at))
     error = at + frames > p.frames ? '超出片尾，请向左移动或先选段' : '同轨已有片段，请换轨或移到空位'
   return { gesture: { type: 'insert', asset: media.id, track, at, from, frames }, guide, error }
+}
+
+// Use the inspector's normal input path once per edit. Keep composition,
+// cancellation and local undo inside the temporary field on the monitor.
+export function editStageText(stage, field, bounds, label) {
+  if (!field || field.disabled || field.readOnly) return
+  const doc = stage.ownerDocument
+  const input = doc.createElement('input')
+  input.className = 'stageText'
+  input.type = 'text'
+  input.setAttribute('aria-label', label)
+  input.spellcheck = false
+  if (field.maxLength > 0) input.maxLength = field.maxLength
+  const before = field.value
+  input.value = before
+  const initial = input.value
+  const { x, y, width, size, angle = 0 } = bounds
+  const baseWidth = 'clamp(40px, calc(' + width * 100 + '% + 8px), 100%)'
+  Object.assign(input.style, {
+    left: x * 100 + '%',
+    top: y * 100 + '%',
+    fontSize: size * stage.clientHeight + 'px',
+    transform: 'translate(-50%, -50%) rotate(' + angle + 'rad)',
+  })
+  // Grow the field around its anchor, never shrink the type to fit the old
+  // string. At the monitor edge the input scrolls like a normal text field.
+  input.oninput = () => {
+    input.style.width = baseWidth
+    if (input.scrollWidth <= input.clientWidth) return
+    const room = Math.max(input.clientWidth, 2 * Math.min(x, 1 - x) * stage.clientWidth)
+    input.style.width = Math.min(room, input.scrollWidth + 8) + 'px'
+  }
+  let done = false
+  function finish(save) {
+    if (done) return
+    done = true
+    doc.removeEventListener('pointerdown', outside, true)
+    input.remove()
+    // An external update or an inspector change invalidates the old target.
+    if (
+      !save ||
+      !field.isConnected ||
+      field.value !== before ||
+      !input.value.trim() ||
+      input.value === initial
+    )
+      return
+    field.value = input.value
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  function outside(event) {
+    if (event.target !== input) finish(true)
+  }
+  input.onkeydown = (e) => {
+    e.stopPropagation()
+    if (e.isComposing || e.keyCode === 229 || (e.key !== 'Enter' && e.key !== 'Escape')) return
+    e.preventDefault()
+    finish(e.key === 'Enter')
+  }
+  input.onblur = () => finish(true)
+  doc.addEventListener('pointerdown', outside, true)
+  stage.append(input)
+  input.oninput()
+  input.focus({ preventScroll: true })
+  input.select()
+}
+
+// What an export will be, worked out the same way in the editor and on the
+// server: the sharpest picture the person's format and size limit allow.
+export const deliveryFormats = {
+  mp4: { label: 'MP4 · H.264（通用）', ext: 'mp4', video: 'h264', floor: 0.045, ceiling: 0.25 },
+  hevc: { label: 'MP4 · H.265（同画质更小）', ext: 'mp4', video: 'hevc', floor: 0.028, ceiling: 0.16 },
+  webm: { label: 'WebM · VP9（网页用）', ext: 'webm', video: 'vp9', floor: 0.03, ceiling: 0.16 },
+  mov: { label: 'MOV · ProRes（交给后期）', ext: 'mov', video: 'prores' },
+  gif: { label: 'GIF 动图', ext: 'gif', video: 'gif' },
+  mp3: { label: 'MP3 · 仅音频', ext: 'mp3' },
+  wav: { label: 'WAV · 仅音频', ext: 'wav' },
+}
+const crfs = { h264: [18, 23, 28], hevc: [21, 26, 31], vp9: [24, 31, 38] }
+// Megabits per second of ProRes at 1920x1080, 30 frames a second.
+const prores = [
+  { profile: 3, name: '422 HQ', mbps: 220 },
+  { profile: 2, name: '422', mbps: 147 },
+  { profile: 1, name: '422 LT', mbps: 102 },
+  { profile: 0, name: '422 Proxy', mbps: 45 },
+]
+export function deliveryPlan(media, options = {}) {
+  const { format = 'mp4', quality = 'high', maxSizeMB, maxHeight } = options
+  const kind = deliveryFormats[format]
+  if (!kind) throw Error('不支持这种导出格式')
+  const level = ['high', 'balanced', 'small'].indexOf(quality)
+  if (level < 0) throw Error('无效的画质档位')
+  const { seconds, fps: rate, audio = true } = media
+  if (!(seconds > 0) || !(media.width > 0) || !(media.height > 0) || !(rate > 0))
+    throw Error('无法读取成片信息')
+  if (maxSizeMB !== undefined && !(maxSizeMB >= 1 && maxSizeMB <= 200000))
+    throw Error('体积上限需在 1 MB 以上')
+  const even = (v) => Math.max(2, 2 * Math.round(v / 2))
+  const top = Math.min(media.height, maxHeight || Infinity)
+  const ladder = [...new Set([top, 2160, 1440, 1080, 720, 540, 480, 360].filter((h) => h <= top))].map(
+    (height) => ({ height: even(height), width: even((media.width * height) / media.height) })
+  )
+  // Container and rounding overhead is kept out of the budget.
+  const budget = maxSizeMB && (maxSizeMB * 8 * 1024 * 1024 * 0.97) / seconds / 1000
+  const plan = { format, ext: kind.ext, fps: rate, seconds, fits: true }
+  if (!kind.video) {
+    if (!audio) throw Error('这部片子没有声音')
+    if (format === 'wav') {
+      const kbps = 1536
+      return {
+        ...plan,
+        audioKbps: kbps,
+        fits: !budget || kbps <= budget,
+        estimateMB: (kbps * seconds) / 8192,
+      }
+    }
+    const steps = [320, 256, 192, 160, 128, 96, 64]
+    const kbps = budget ? steps.find((k) => k <= budget) : [320, 192, 128][level]
+    return {
+      ...plan,
+      audioKbps: kbps ?? 64,
+      fits: kbps !== undefined,
+      estimateMB: ((kbps ?? 64) * seconds) / 8192,
+    }
+  }
+  if (format === 'gif') {
+    const tries = [
+      [480, 15],
+      [360, 12],
+      [270, 10],
+      [200, 8],
+    ]
+      .slice(budget ? 0 : level)
+      .map(([height, frames]) => {
+        const side = Math.min(height, top)
+        return {
+          height: even(side),
+          width: even((media.width * side) / media.height),
+          fps: Math.min(frames, rate),
+        }
+      })
+    return { ...plan, ...tries[0], tries: budget ? tries : tries.slice(0, 1), mode: 'gif' }
+  }
+  if (format === 'mov') {
+    const size = ladder[0]
+    const mbps = (entry, at) => (entry.mbps * at.width * at.height * rate) / (1920 * 1080 * 30)
+    let pick = { ...prores[Math.min(level * 1.5, 3) | 0], ...size }
+    if (budget) {
+      pick = undefined
+      // Keep the frame size before giving up colour precision.
+      for (const at of ladder) {
+        const entry = prores.find((e) => mbps(e, at) * 1000 <= budget)
+        if (entry) {
+          pick = { ...entry, ...at }
+          break
+        }
+      }
+      if (!pick) return { ...plan, ...ladder.at(-1), ...prores[3], mode: 'prores', fits: false }
+    }
+    const { width, height, profile, name } = pick
+    return {
+      ...plan,
+      width,
+      height,
+      profile,
+      name,
+      mode: 'prores',
+      estimateMB: (mbps(pick, pick) * seconds) / 8.192,
+    }
+  }
+  if (!budget) {
+    const size = ladder[0]
+    const same = size.height === even(media.height)
+    return {
+      ...plan,
+      ...size,
+      mode: 'crf',
+      crf: crfs[kind.video][level],
+      audioKbps: [192, 160, 128][level],
+      // The master is already H.264 at this quality. Re-encoding only loses.
+      copy: format === 'mp4' && level === 0 && same,
+    }
+  }
+  const audioKbps = !audio ? 0 : budget > 1500 ? 160 : budget > 600 ? 128 : budget > 300 ? 96 : 64
+  const video = Math.max(40, budget - audioKbps)
+  const bpp = (size, kbps) => (kbps * 1000) / (size.width * size.height * rate)
+  // Flat graphics and still shots need far fewer bits than the usual floor.
+  // The master says how hard this picture is: half of what it took at
+  // visually lossless quality still looks clean, so the frame stays large.
+  const masterKbps = media.bytes > 0 ? (media.bytes * 8) / seconds / 1000 - (audio ? 160 : 0) : 0
+  const easy =
+    masterKbps > 0
+      ? ((masterKbps * 1000) / (media.width * media.height * rate)) * 0.5 * (kind.floor / 0.045)
+      : Infinity
+  const floor = Math.min(kind.floor, easy)
+  // The largest frame that still gets enough bits to stay clean.
+  const size = ladder.find((s) => bpp(s, video) >= floor) ?? ladder.at(-1)
+  const most = (kind.ceiling * size.width * size.height * rate) / 1000
+  const same = size.height === even(media.height)
+  return {
+    ...plan,
+    ...size,
+    mode: 'size',
+    videoKbps: Math.round(Math.min(video, most)),
+    audioKbps,
+    maxBytes: maxSizeMB * 1024 * 1024,
+    fits: budget - audioKbps >= 40 && bpp(size, video) >= floor * 0.6,
+    // Within the limit already: the master itself is the sharpest answer.
+    copy: format === 'mp4' && same && media.bytes > 0 && media.bytes <= maxSizeMB * 1024 * 1024,
+    estimateMB: ((Math.min(video, most) + audioKbps) * seconds) / 8192,
+  }
 }

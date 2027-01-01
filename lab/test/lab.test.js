@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { change, selection, scoped, time } from '../web/core.js'
 import { render } from '../render.js'
+import { createNative } from '../native.js'
 import { run, ff } from '../../lib/media.js'
 const fixture = () => ({
   id: 'demo',
@@ -259,15 +260,26 @@ test('MCP App 线程入口、无嵌套页面、真实选区和过期引用', asy
   t.after(() => client.close())
   const tools = (await client.listTools()).tools
   const entry = tools.find((t) => t._meta?.['openai/ui']?.entrypoints?.[0].type === 'thread')
+  assert.equal(client.getServerVersion().name, 'cocut-lab')
+  assert.equal(client.getServerVersion().title, 'CoCut')
+  assert.match(client.getInstructions(), /@CoCut\b/)
+  assert.equal(entry.title, 'CoCut')
   assert.equal(entry.name, 'cocut_lab_panel')
+  assert.equal(entry._meta.ui.resourceUri, 'ui://cocut-lab/panel-097.html')
+  // The page and its address change together, so a host cannot show a kept copy.
+  assert.match(createNative.toString(), /const build = '097'/)
   const {
     contents: [app],
   } = await client.readResource({ uri: entry._meta.ui.resourceUri })
+  assert.match(app.text, /<title>CoCut · 多轨剪辑台<\/title>/)
   assert.match(app.text, /ui\/update-model-context/)
   for (const old of [
     'ui://cocut-lab/panel-070.html',
     'ui://cocut-lab/panel-090.html',
     'ui://cocut-lab/panel-091.html',
+    'ui://cocut-lab/panel-097.html',
+    'ui://cocut-lab/panel-097.html',
+    'ui://cocut-lab/panel-097.html',
   ]) {
     assert.deepEqual((await client.readResource({ uri: old })).contents[0], { ...app, uri: old })
   }
@@ -278,13 +290,17 @@ test('MCP App 线程入口、无嵌套页面、真实选区和过期引用', asy
   new Script(app.text.split('<script>')[1].split('</script>')[0])
   assert.deepEqual(tools.find((t) => t.name === 'cocut_lab_editor')._meta.ui.visibility, ['app'])
   const launch = await client.callTool({ name: entry.name, arguments: {} })
+  assert.equal(launch.content[0].text, 'CoCut')
   const shortcut = tools.find((t) => t._meta?.['openai/ui']?.entrypoints?.[0].type === 'file')
+  assert.equal(shortcut.title, 'CoCut')
   assert.deepEqual(shortcut._meta['openai/ui'].entrypoints[0].extensions, ['.cocutlab'])
-  const viaFile = await client.callTool({
-    name: shortcut.name,
-    arguments: { file: { name: 'CoCut Lab.cocutlab', resourceUri: 'host-resource://lab' } },
-  })
-  assert.deepEqual(viaFile.structuredContent, launch.structuredContent)
+  for (const name of ['CoCut.cocutlab', 'CoCut Lab.cocutlab']) {
+    const viaFile = await client.callTool({
+      name: shortcut.name,
+      arguments: { file: { name, resourceUri: 'host-resource://lab' } },
+    })
+    assert.deepEqual(viaFile.structuredContent, launch.structuredContent)
+  }
   assert.equal(launch.structuredContent.project, 'demo')
   assert(!JSON.stringify(launch).includes(url))
   assert.match((await fetch(url)).headers.get('content-security-policy'), /frame-ancestors 'none'/)
@@ -433,7 +449,7 @@ test('插件直接传递精确选区，忽略回声及其他窗口，响应宿�
   assert.equal(sent.at(-1).length, 0)
 })
 
-test('Studio 原工程入口与跨进程回读保留跨剪点的源片坐标，换版拒绝旧引用', async (t) => {
+test('Studio 原工程入口与跨进程回读保留跨剪点的源片坐标，换版后引用跟到新版本', async (t) => {
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
   const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js')
   const { references } = await import('../web/references.js')
@@ -538,6 +554,8 @@ test('Studio 原工程入口与跨进程回读保留跨剪点的源片坐标，�
   })
   await put('project.json', { ...project, version: 7 })
   assert.equal(await read('changed/' + stamp), true)
-  assert.equal((await get()).isError, true)
+  // The reference follows its clips into the new version and says so.
+  const moved = JSON.parse((await get()).content[0].text)
+  assert.deepEqual([moved.selectionId, moved.version, moved.rebasedFrom], [selectionId, 7, 6])
   assert.equal((await focus(body)).isError, true)
 })

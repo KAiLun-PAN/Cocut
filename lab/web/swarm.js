@@ -230,7 +230,7 @@ export function actionSampler(jobs, pathPoint, viewport = {}) {
 // Route long diagonals around the lower left corner of the read-only pane.
 // The correction is continuous and zero at both the pickup and the drop.
 export function avoidInspector(point, panel) {
-  if (!panel?.width) return point
+  if (!panel?.width || point.x > panel.right + 24 || point.y < panel.top - 4) return point
   const offset = Math.max(0, Math.min(point.x - panel.left + 24, panel.bottom + 4 - point.y))
   point.x -= offset
   point.y += offset
@@ -272,16 +272,19 @@ function layout() {
   const cards = new Map()
   const assets = document.getElementById('assets')
   const bin = assets.getBoundingClientRect()
+  // The closed bin has no thumbnail coordinates. Use its visible toggle as
+  // the source of each real clip instead of sending the hands to (0,0).
+  const toggle = !bin.width && document.getElementById('toggleLibrary')?.getBoundingClientRect()
   for (const card of assets.querySelectorAll('.asset')) {
     const cover = card.querySelector('.cover'),
       r = cover.getBoundingClientRect()
-    const floating = r.y < bin.top - 2 || r.bottom > bin.bottom + 2
+    const floating = !!toggle || r.y < bin.top - 2 || r.bottom > bin.bottom + 2
     const size = Math.min(90, r.width)
     // Offscreen sources are picked up from the lip of the bin, with the
     // correct thumbnail or waveform, never a neighbouring asset's cover.
-    const rect = floating
-      ? { x: r.x + (r.width - size) / 2, y: bin.bottom - 31, width: size, height: 40 }
-      : r
+    const rect =
+      toggle ||
+      (floating ? { x: r.x + (r.width - size) / 2, y: bin.bottom - 31, width: size, height: 40 } : r)
     cards.set(card.dataset.assetId, { rect, floating, image: cover.querySelector('img,canvas') })
   }
   return {
@@ -484,7 +487,8 @@ export function swarmReplay(plan, { pathPoint, paintMark, markPath }) {
               : Math.min(width - w - 2, Math.max(2, x + dx)),
           b =
             h.kind === 'enter' || h.kind === 'exit' ? y + dy : Math.min(height - l - 2, Math.max(2, y + dy))
-        if (a + w > rects.exclusion.left && b < rects.exclusion.bottom) continue
+        const panel = rects.exclusion
+        if (a + w > panel.left && a < panel.right && b < panel.bottom && b + l > panel.top) continue
         let overlap = 0
         for (const [ox, oy, ow, oh] of occupied)
           overlap +=

@@ -23,7 +23,7 @@ export const activityInput = z
 export async function reportActivity(input) {
   const data = activityInput.parse(input)
   const ctx = await studio()
-  const s = await studioSelection()
+  const s = await studioSelection(data.selectionId)
   if (ctx.p.id !== data.project || data.version !== ctx.p.version || s.selectionId !== data.selectionId)
     throw Error('选区或工程已变化')
   const item = s.items.find((i) => i.clip === data.clip)
@@ -59,20 +59,13 @@ export async function activeReports(ctx) {
     throw e
   })
   if (!files.length) return []
-  const s = await studioSelection()
   const rows = await Promise.all(
     files
       .filter((f) => f.endsWith('.json'))
       .map(async (f) => {
         try {
           const row = JSON.parse(await readFile(join(folder, f), 'utf8'))
-          if (
-            s.selectionId &&
-            row.selectionId === s.selectionId &&
-            row.project === ctx.p.id &&
-            row.version === ctx.p.version &&
-            Date.now() - row.updated < 15000
-          )
+          if (row.project === ctx.p.id && row.version === ctx.p.version && Date.now() - row.updated < 15000)
             return row
         } catch {}
       })

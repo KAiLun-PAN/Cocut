@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises'
 import { runInNewContext } from 'node:vm'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { fps } from '../web/core.js'
+import { sceneEngine } from '../web/scene-render.js'
+import { sceneLang } from '../web/scene.js'
 import { drawTitles, titleState } from '../../public/graphics.js'
 
 // The plugin inlines the graphics renderer. Drive the same script with real
@@ -152,6 +154,8 @@ function harness(resolver = (f) => f) {
     document,
     window: { AudioContext },
     fps,
+    sceneLang,
+    sceneEngine,
     titleState,
     performance,
     setTimeout,
@@ -172,6 +176,43 @@ function harness(resolver = (f) => f) {
   const node = (id) => children.find((n) => n.dataset.clip === id)
   return { player, children, calls, errors, paint, node, titles, stage }
 }
+test('动效叠字保留原画面，整段重绘只替换当前素材', () => {
+  const compose = runInNewContext(source + '\nliveComposition', { sceneLang, sceneEngine, fps })
+  const p = project()
+  const bind = (overlay) => {
+    p.edit.liteScene = `scene('题字',{clip:'overlay',overlay:${overlay}},[text('X',{edit:'标题'})])`
+    return compose(p)
+  }
+  const over = bind(true)
+  const full = bind(false)
+  assert.equal(over.lanes.get('v2')[0].file, 'alpha.webm')
+  assert.equal(full.lanes.get('v2').length, 0)
+  assert.equal(full.lanes.get('v3')[0].file, 'still.png')
+  assert.deepEqual(over.z, full.z)
+})
+
+test('主轨标注始终盖住后加载的解码画布，图层重排后仍在首个可见文字层下方', async () => {
+  const { player, children } = harness()
+  const p = project()
+  p.clips = [p.clips[0]]
+  p.edit.liteScene = "scene('标注',{clip:'first',overlay:true},[text('90°',{edit:'角度'})])"
+  const [group] = sceneEngine.planes(sceneLang.read(p.edit.liteScene), p.clips, fps(p.rate))
+  player.show(p, 12)
+  await settle()
+  for (const order of [undefined, ['sub', 'v2', 'title', 'v1'], ['v1', 'sub', 'title']]) {
+    p.edit.trackOrder = order
+    player.show(p, 12)
+    const z = player.depth()
+    const picture = children.find((n) => n.dataset.primaryFrame === '')
+    assert.ok(z[group.track] > picture.style.zIndex)
+    for (const text of [z.sub, z.title]) if (text > z.v1) assert.ok(z[group.track] < text)
+  }
+  p.edit.trackOrder = ['sub', 'title', 'v2', 'v1']
+  player.show(p, 12)
+  const z = player.depth()
+  assert.ok(z.free > z.v2 + 1 && z.free < z.title)
+})
+
 test('同源连续镜头不跳播，后续断点预解码，切换版本继续复用原片', async () => {
   const { player, children, calls, node, errors } = harness()
   const p = project()
@@ -234,7 +275,9 @@ test('局部草稿严格遵循帧范围，画中画、音量提升和静音不�
   player.show(p, 20, { play: true, draft: { id: 'first', values: { gain: 1.75 } } })
   assert.equal(node('first').amp.gain.value, 1.75)
   player.show(p, 21, { play: true, muted: true })
-  assert.ok(children.every((n) => n.kind === 'img' || n.muted))
+  const playback = children.filter((n) => n.kind === 'video' || n.kind === 'audio')
+  assert.ok(playback.length && playback.every((n) => n.muted))
+  assert.ok(children.some((n) => n.kind === 'canvas' && n.dataset.primaryFrame === ''))
   assert.equal(node('first').amp.gain.value, 1)
   player.show(p, 44)
   assert.equal(node('second').style.width, '120%')
@@ -372,4 +415,50 @@ test('试听新配乐时停旧声道，关闭配乐时保留独立音效并接�
   await settle()
   assert.ok(node('audio') && !calls.includes('duplicate.wav'))
   assert.deepEqual(await audition('off'), [])
+})
+
+test('口播配乐预设试听和保存值独立于人声与提示音', async () => {
+  const { player, node } = harness()
+  const p = project()
+  p.edit.musicGain = 0.7
+  player.show(p, 12, { play: true })
+  await settle()
+  assert.equal(node('soundtrack').volume, 0.7)
+  player.show(p, 12, { play: true, draft: { id: 'bed', values: { gain: 0.35 } } })
+  assert.equal(node('soundtrack').volume, 0.35)
+  assert.equal(node('audio').volume, 0.4)
+  assert.equal(node('first').volume, 1)
+  player.show(p, 12, { play: true, draft: { id: 'bed', values: { gain: 0 } } })
+  assert.equal(node('soundtrack').muted, true)
+  assert.equal(node('audio').muted, false)
+  player.show(p, 12, { play: true })
+  assert.equal(node('soundtrack').volume, 0.7)
+  assert.equal(p.edit.musicGain, 0.7)
+})
+
+test('监视器按显示文字命中字幕、图文主标题和各行副标题，不命中隐藏轨和普通画面', () => {
+  const { player } = harness()
+  const p = project()
+  player.show(p, 23)
+  assert.equal(player.pickText(0.5, 0.845)?.cue, 1)
+  assert.equal(player.pickText(0.1, 0.3), undefined)
+  const scene = {
+    cue: 1,
+    kind: 'checklist',
+    title: 'Snowline',
+    lines: ['North', 'South'],
+    start: 0,
+    end: 1.4,
+  }
+  const next = { ...p, edit: { ...p.edit, storyboard: { style: 'studio', scenes: [scene] } } }
+  player.show(next, 23)
+  assert.equal(player.pickText(0.25, 0.3)?.key, 'text')
+  assert.equal(player.pickText(0.33, 0.44)?.key, 'line0')
+  assert.equal(player.pickText(0.33, 0.59)?.key, 'line1')
+  player.show(
+    { ...next, tracks: p.tracks.map((t) => ({ ...t, hidden: ['sub', 'title'].includes(t.id) })) },
+    23
+  )
+  assert.equal(player.pickText(0.5, 0.845), undefined)
+  assert.equal(player.pickText(0.33, 0.44), undefined)
 })

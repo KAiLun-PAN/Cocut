@@ -4,18 +4,37 @@ import { Worker, isMainThread, workerData } from 'node:worker_threads'
 import { randomUUID } from 'node:crypto'
 import { join, dirname } from 'node:path'
 import { readFile, mkdir, mkdtemp, rm, link, lstat } from 'node:fs/promises'
+import { rememberExport } from './video-result.js'
 import { render } from '../lib/render.js'
 import { studio, save } from './studio.js'
 import { studioStatus, versionSchema } from './writeback.js'
+import { deliver, deliveryOptions, summary } from './deliver.js'
+import { deliveryFormats } from './web/core.js'
+
+export const exportSchema = versionSchema.extend(deliveryOptions).strict()
 
 const statusFile = (dir) => join(dir, 'export.json')
 const read = async (path) => JSON.parse(await readFile(path, 'utf8'))
+// One status file shows one job. A second format of the same cut must not
+// make the first one unfindable, so finished exports are also listed.
+const historyFile = (dir) => join(dir, 'exports.json')
+const finished = (dir) => read(historyFile(dir)).catch(() => [])
+async function remember(dir, { id, version, ext, delivery }) {
+  const list = (await finished(dir)).filter((item) => item.id !== id)
+  await save(historyFile(dir), [{ id, version, ext, delivery, at: Date.now() }, ...list].slice(0, 8))
+}
 function output(ctx, job) {
-  if (!Number.isSafeInteger(job.version) || !/^[a-f0-9-]{36}$/.test(job.id)) throw Error('导出记录无效')
+  const ext = job.ext ?? 'mp4'
+  if (
+    !Number.isSafeInteger(job.version) ||
+    !/^[a-f0-9-]{36}$/.test(job.id) ||
+    !Object.values(deliveryFormats).some((kind) => kind.ext === ext)
+  )
+    throw Error('导出记录无效')
   return join(
     dirname(dirname(ctx.dir)),
     'CoCut 导出',
-    'CoCut-' + ctx.p.id.slice(0, 8) + '-v' + job.version + '-' + job.id.slice(0, 8) + '.mp4'
+    'CoCut-' + ctx.p.id.slice(0, 8) + '-v' + job.version + '-' + job.id.slice(0, 8) + '.' + ext
   )
 }
 async function running(dir) {
@@ -43,6 +62,10 @@ export async function studioProgress(project, snapshot) {
     state.export = info
     if (job.status === 'complete') info.path = output(ctx, job)
   }
+  const earlier = (await finished(ctx.dir))
+    .filter((item) => item.id !== job?.id)
+    .map((item) => ({ ...item, status: 'complete', path: output(ctx, item) }))
+  if (earlier.length) state.exports = earlier
   return state
 }
 export async function download(ctx, id) {
@@ -54,11 +77,21 @@ export async function download(ctx, id) {
   return path
 }
 export async function startExport(input) {
-  const { project, version } = versionSchema.parse(input)
+  const { project, version, ...delivery } = exportSchema.parse(input)
   const ctx = await studio()
   const { dir, p, files, edit, analysis, library } = ctx
   if (p.id !== project || p.version !== version) throw Error('工程版本已变化，请刷新后导出')
   const options = await read(join(dir, 'v' + version, 'options.json'))
+  // Freeze the monitor's clip IDs and timings, including synthetic titles and
+  // audio anchors. The worker must never resolve these against a later edit.
+  if (edit.liteScene)
+    options.sceneClips = p.clips.map(({ id, track, at, frames, opacity }) => ({
+      id,
+      track,
+      at,
+      frames,
+      opacity,
+    }))
   const sources = p.assets
     .filter((a) => a.studioId)
     .map((a) => {
@@ -75,7 +108,14 @@ export async function startExport(input) {
     (ctx.project.mtime != null && ctx.project.mtime !== original.mtimeMs)
   )
     throw Error('原片已变化，请先核对工程')
-  const job = { id: randomUUID(), version, status: 'exporting', progress: 0, pid: process.pid }
+  const job = {
+    id: randomUUID(),
+    version,
+    status: 'exporting',
+    progress: 0,
+    pid: process.pid,
+    ext: deliveryFormats[delivery.format ?? 'mp4'].ext,
+  }
   const dest = output(ctx, job)
   await mkdir(dirname(dest), { recursive: true })
   if (!(await lstat(dirname(dest))).isDirectory()) throw Error('导出目录无效')
@@ -100,14 +140,29 @@ export async function startExport(input) {
   const update = (change) => {
     Object.assign(job, change)
     const snapshot = { ...job }
-    writes = writes.catch(() => {}).then(() => save(statusFile(dir), snapshot))
+    writes = writes
+      .catch(() => {})
+      .then(() => save(statusFile(dir), snapshot))
+      .then(() => snapshot.status === 'complete' && remember(dir, snapshot))
     writes.catch((e) => console.error('导出状态写入失败', e.message))
   }
   const error = (e) => update({ status: 'error', error: e.message })
   try {
     const worker = new Worker(new URL(import.meta.url), {
       execArgv: [],
-      workerData: { job: 'cocut-export', dir, path, analysis, edit, options, sources, dest },
+      workerData: {
+        job: 'cocut-export',
+        project,
+        version,
+        dir,
+        path,
+        analysis,
+        edit,
+        options,
+        sources,
+        dest,
+        delivery,
+      },
     })
     worker.on('message', update)
     worker.once('error', error)
@@ -123,7 +178,11 @@ export async function startExport(input) {
 
 if (!isMainThread && workerData?.job === 'cocut-export') {
   const { parentPort } = await import('node:worker_threads')
-  const { dir, path, analysis, edit, options, sources, dest } = workerData
+  const { dir, path, analysis, edit, options, sources, dest, delivery } = workerData
+  // The master render comes first. Another format or a size limit adds a
+  // second stage, so the bar is shared between the two.
+  const staged = Object.keys(delivery).length > 0
+  let made
   const tmp = await mkdtemp(join(dir, '.export-'))
   try {
     const library = {
@@ -136,13 +195,24 @@ if (!isMainThread && workerData?.job === 'cocut-export') {
     const emit = (_role, action, _at, _label, data) => {
       if (action === 'render' && data?.totalFrames)
         parentPort.postMessage({
-          progress: Math.min(99, Math.floor((data.frame * 100) / data.totalFrames)),
+          progress: Math.min(99, Math.floor((data.frame * (staged ? 50 : 100)) / data.totalFrames)),
         })
     }
-    await render(path, analysis, edit, tmp, emit, new AbortController().signal, options, library)
-    await link(join(tmp, 'cut.mp4'), dest)
-    parentPort.postMessage({ status: 'complete', progress: 100 })
+    const signal = new AbortController().signal
+    await render(path, analysis, edit, tmp, emit, signal, options, library)
+    made = await deliver(join(tmp, 'cut.mp4'), tmp, delivery, {
+      signal,
+      progress: (done) => parentPort.postMessage({ progress: Math.min(99, 50 + Math.floor(done * 49)) }),
+    })
+    await link(made.file, dest)
   } finally {
     await rm(tmp, { force: true, recursive: true })
   }
+  // Unlinking the staging hard link changes ctime. Record identity afterwards.
+  // Only a movie can be opened again as this project.
+  if (deliveryFormats[made.plan.format].video && made.plan.format !== 'gif')
+    await rememberExport(dest, workerData.project, workerData.version, dir).catch((e) =>
+      console.error('无法保存导出关联', e.message)
+    )
+  parentPort.postMessage({ status: 'complete', progress: 100, delivery: summary(made, delivery) })
 }

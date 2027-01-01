@@ -63,17 +63,17 @@ jobs:
           tag="$GITHUB_REF_NAME"
           gh release create "$tag" --verify-tag --title "CoCut $tag" \
             "cocut-lab-$tag.tgz" "cocut-lab-$tag.tgz.sha256" install-cocut.mjs --notes-file - <<'NOTES'
-          ## 安装或升级 CoCut Lab
+          ## 安装或升级 CoCut
 
-          > 请按 https://github.com/KAiLun-PAN/Cocut/blob/main/INSTALL.md#cocut-lab 安装或升级最新版 CoCut Lab，保留已有工程，启用自动更新和视频结果入口，在当前对话打开原生剪辑台。
+          > 请按 https://github.com/KAiLun-PAN/Cocut/blob/main/INSTALL.md#cocut-lab 安装或升级最新版 CoCut，接入你自己和这台电脑上的其他 Agent，保留已有工程，启用自动更新，然后在当前对话打开剪辑台。
 
-          旧版用户先运行一次安装。后续启动本地 MCP 时自动检查稳定版，在下一次启动时使用已验证的新版本。已有工程、素材和历史保留在本机。请在 Codex 的设置中审阅视频结果 Hooks。
+          把这句话发给你常用的 AI 助手即可。旧版用户先运行一次安装，后续启动时自动检查稳定版。已有工程、素材和历史保留在本机。
 
-          - 修复旧服务加载新面板时的启动超时，支持直接选取片段引用，并兼容 Intel Mac 的预览转码。
-          - 导出和选中按钮使用白底黑字，普通按钮悬停显示 10% 白色，缩放滑块、片段手柄和画面选框统一为白色。
-          - 在视频结果旁打开独立多轨工程，显示协作回放。可关联 Blender 渲染源和帧区间。
-          - 单击预览引用整帧，拖框引用局部截图、时间码和坐标。
-          - 拖入素材选段，调整轨道顺序和时间线高度。编辑时实时预览，导出时再完整渲染。
+          - 一次安装接入本机已有的 Codex、Claude Code、Cursor 和 Antigravity，并为 Qwen Code、WorkBuddy、OpenClaw 写入配置。豆包等客户端按安装结果添加一次本机连接器。
+          - 在剪辑台里选中片段、帧或画面区域后，引用随下一条消息带给 Agent，也可以拖拽或复制。没带引用时，Agent 读取最近一次选中的内容。
+          - CoCut 只做交互层：片子由 Agent 用自己的能力制作，在剪辑台预览、指给它看、导出。
+          - 导出可选 MP4（H.264、H.265）、WebM、MOV（ProRes）、GIF、MP3 和 WAV。填了体积上限时，在限度内输出尽量清晰的画面。
+          - 右上角的调节面板浮在画面上层，下拉框和输入框统一了样式。
 
           [安装说明](https://github.com/KAiLun-PAN/Cocut/blob/main/INSTALL.md#cocut-lab) · [剪辑台使用说明](https://github.com/KAiLun-PAN/Cocut/blob/main/lab/README.md)
           NOTES

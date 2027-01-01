@@ -92,7 +92,14 @@ export function tools(c, onText) {
         h = size * 1.12
       const w0 = Math.abs(a * len) + Math.abs(skew * h)
       const h0 = Math.abs(b * len) + Math.abs(d * h)
-      onText(a * cx + skew * y + e - w0 / 2, b * cx + d * y + f - h0 / 2, w0, h0)
+      onText(
+        a * cx + skew * y + e - w0 / 2,
+        b * cx + d * y + f - h0 / 2,
+        w0,
+        h0,
+        str,
+        size * Math.hypot(skew, d)
+      )
     }
     c.restore()
     return Math.min(width, max)

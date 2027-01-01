@@ -16,6 +16,9 @@ export function updatePlan(prior, p, changed) {
     whole.asset === piece.asset &&
     (piece.from ?? 0) === (whole.from ?? 0) + piece.at - whole.at
   const ids = changed?.length ? new Set(changed) : null
+  // A pure scene rewrite changes no clip geometry. The scene writer has
+  // already diffed the graphics and reports the exact affected clip IDs.
+  const artChanged = ids && prior.edit?.liteScene !== p.edit?.liteScene
   const cards = new Map(prior.assets.map((a) => [a.id, a]))
   const assets = p.assets
     .filter((a) => {
@@ -37,16 +40,14 @@ export function updatePlan(prior, p, changed) {
     )
       continue
     const pickup = c.asset && (!before || c.asset !== before.asset || assets.includes(c.asset))
-    if (!pickup && JSON.stringify(before) === JSON.stringify(c)) continue
+    if (!pickup && !artChanged && JSON.stringify(before) === JSON.stringify(c)) continue
     const merged =
       before && contains(c, before) && prior.clips.some((x) => !present.has(x.id) && fragment(c, x))
     const range = merged ? before : c
     updates.push({
       clip: c.id,
       track: c.track,
-      actor: pickup
-        ? { v1: '主剪', v2: '动效', v3: '动效', score: '配乐', a2: '音频', a3: '音频' }[c.track] || '选材'
-        : '已更新',
+      actor: pickup ? operatorFor(c) : '已更新',
       completed: true,
       at: range.at,
       start: range.at,
@@ -58,8 +59,21 @@ export function updatePlan(prior, p, changed) {
   return { assets, updates }
 }
 
+const laneOperators = new Map([
+  ['music', '配乐'],
+  ['sfx', '音效'],
+  ['voice', '人声'],
+  ['original', '原声'],
+  ['ambience', '环境音'],
+  ['background', '背景'],
+  ['visual', '画面'],
+  ['motion', '动效'],
+  ['inset', '画中画'],
+  ['card', '图文'],
+])
 const operatorFor = (c) =>
   ({ sub: '字幕', title: '图文', v1: '主剪', score: '配乐', camera: '镜头' })[c.track] ||
+  laneOperators.get(c.role) ||
   (c.track.startsWith('a') ? '音频' : c.text ? '字幕' : '动效')
 
 // Use the diff as the complete input. Frames outside it remain visible,
@@ -69,9 +83,10 @@ export function revisionPlan(p, updates) {
   const clips = updates
     .filter((row) => !row.partial && byId.has(row.clip))
     .sort((a, b) => a.at - b.at)
-    .map((row, i) => {
+    .map((row, i, rows) => {
       const clip = byId.get(row.clip)
-      const lift = 420 + i * 103
+      // Keep a large AI layout within the duration of the full replay.
+      const lift = 420 + i * Math.min(103, 14000 / rows.length)
       const event = { ...row, actor: operatorFor(clip) }
       return { id: clip.id, clip, event, lift, delay: lift + 590 }
     })

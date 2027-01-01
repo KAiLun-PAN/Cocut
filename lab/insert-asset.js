@@ -12,6 +12,12 @@ async function fingerprint(src) {
   return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':')
 }
 
+// A file dropped from the computer is a real, visible bin item. The
+// transport has already staged a private copy with a validated extension.
+export async function importBinFile(s, name, src) {
+  return importSource(s, { name }, src, await fingerprint(src))
+}
+
 // Import a snapshot using the regular Studio decoder, thumbnail and audio
 // analysis. Its intermediate "processing" library stays in the staging area.
 async function importSource(s, asset, src, stamp, key) {
@@ -25,15 +31,14 @@ async function importSource(s, asset, src, stamp, key) {
     // user's original, even if it and the library live on the same device.
     await copyFile(src, copy, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)
     await library.ingest(entry, copy, { uploaded: true })
-    if (entry.kind !== asset.kind || (await fingerprint(src)) !== stamp)
+    if ((asset.kind && entry.kind !== asset.kind) || (await fingerprint(src)) !== stamp)
       throw Error('素材已变化，请重新选择')
     const media = join(s.dir, 'media')
     await mkdir(media, { recursive: true })
     const target = join(await under(await realpath(s.dir), 'media'), entry.id)
     const item = {
       ...entry,
-      insertSource: asset.id,
-      insertKey: key,
+      ...(asset.id ? { insertSource: asset.id, insertKey: key } : {}),
       path: join(target, basename(entry.path)),
       thumb: join(target, basename(entry.thumb)),
     }

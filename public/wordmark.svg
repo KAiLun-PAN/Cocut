@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="388" height="100" viewBox="0 0 388 100" fill="#faf9f6">
   <title>CoCut</title>
-  <path d="M14 9Q13 7 16 8L92 44Q95 45 92 47L9 93Q7 94 9 91C39 49 40 37 14 9Z"/>
-  <text x="118" y="82" font-family="Helvetica Neue,Arial,sans-serif" font-size="92" font-weight="700" letter-spacing="-3">CoCut</text>
+  <path transform="translate(4 4) scale(.92)" d="M14 9Q13 7 16 8L92 44Q95 45 92 47L9 93Q7 94 9 91C39 49 40 37 14 9Z"/>
+  <text x="111" y="82" font-family="Futura,'Futura UI','Century Gothic',system-ui,sans-serif" font-size="90" font-weight="500" letter-spacing="-2">CoCut</text>
 </svg>

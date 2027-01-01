@@ -1,14 +1,16 @@
+import { controlFile, loadControls } from './control-store.js'
 import { recordedPoints } from './recording.js'
 // The saved edit is authoritative. A rendered movie is optional.
 // Project paths come exclusively from local configuration, never from the iframe.
-import { readFile, mkdir, stat, lstat, realpath, rename, writeFile } from 'node:fs/promises'
+import { readFile, mkdir, stat, lstat, realpath, rename, writeFile, readdir, rm } from 'node:fs/promises'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { z } from 'zod'
 import { join, basename, dirname, resolve, relative, extname, isAbsolute } from 'node:path'
 import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { fps, selection, restoreSelection } from './web/core.js'
+import { fps, selection, restoreSelection, rebaseSelection } from './web/core.js'
+import { publishReference } from './attach.js'
 import { registerSoundtracks } from './soundtrack.js'
 import { trackOrder } from '../lib/track-order.js'
 import { peaks } from './wave.js'
@@ -35,6 +37,8 @@ export const blenderInput = z
 const videoResultSchema = z.object({
   schema: z.literal(1),
   path: z.string().max(4096).refine(isAbsolute),
+  // Only persisted on first link. Older snapshots have no source generation.
+  blenderIdentity: z.string().uuid().optional(),
   blender: blenderInput
     .extend({
       path: z
@@ -92,15 +96,25 @@ export async function studio(directory = undefined) {
   const folder = join(dir, 'v' + version)
   const editFile = join(folder, 'edit.json')
   const videoResult = await readVideoResult(dir)
+  const cache = join(process.env.COCUT_STUDIO_CACHE || join(home, 'studio'), id, 'v' + version)
+  const prefs = controlFile(cache)
+  const controls = await lstat(prefs, { bigint: true }).catch((e) => {
+    if (e.code !== 'ENOENT') throw e
+  })
   const key = JSON.stringify([
     dir,
+    cache,
+    controls?.isFile() ? String(controls.ino) + ':' + controls.mtimeNs : '',
     version,
     videoResult,
     (await stat(editFile)).mtimeMs,
     (await stat(join(dir, 'library.json'))).mtimeMs,
   ])
   if (cached?.key === key) return cached.value
-  const value = build(dir, id, project, folder, editFile, videoResult)
+  const value = build(dir, id, project, folder, editFile, videoResult, cache).then(async (ctx) => {
+    if (controls?.isFile()) await loadControls(prefs, ctx.p)
+    return ctx
+  })
   cached = { key, value }
   try {
     return await value
@@ -109,12 +123,11 @@ export async function studio(directory = undefined) {
     throw e
   }
 }
-async function build(dir, id, project, folder, editFile, videoResult) {
+async function build(dir, id, project, folder, editFile, videoResult, cache) {
   const draft = project.draft === true
   const baseVersion = draft ? project.baseVersion : project.version
   if (!Number.isSafeInteger(baseVersion) || baseVersion < 1 || baseVersion > project.version)
     throw Error('工程基础版本无效')
-  const cache = join(process.env.COCUT_STUDIO_CACHE || join(home, 'studio'), id, 'v' + project.version)
   const [edit, analysis, library, verification] = await Promise.all([
     read(editFile),
     read(join(dir, 'analysis.json')),
@@ -252,6 +265,7 @@ async function build(dir, id, project, folder, editFile, videoResult) {
       frames: m.kind === 'image' ? null : Math.round(m.duration * F),
       file,
       audio: m.audio,
+      codec: m.codec,
       code: item.code && basename(item.code),
       ...(item.insertSource ? { insertSource: item.insertSource } : {}),
       poster: m.thumb
@@ -315,6 +329,7 @@ async function build(dir, id, project, folder, editFile, videoResult) {
       id: 'score',
       track: 'score',
       type: 'audio',
+      ...(!storyboard.sounds?.length ? { gain: edit.musicGain ?? 1 } : {}),
       asset: 'score',
       name: '配乐 · ' + storyboard.music,
       at: 0,
@@ -417,17 +432,63 @@ async function build(dir, id, project, folder, editFile, videoResult) {
     state: { p, replay, pending: [], events: [], undo: false, redo: false, exporting: false },
   }
 }
-export async function studioFocus({ project, revision, picks, frame, region }) {
+// Earlier references stay readable by ID, because the user may paste several
+// into one message or keep talking about the same clip after an edit.
+const history = (cache) => join(dirname(cache), 'selections')
+const historyAge = 24 * 60 * 60 * 1000
+async function remember(cache, value) {
+  const folder = history(cache)
+  await save(join(folder, value.selectionId + '.json'), value)
+  const names = (await readdir(folder)).filter((n) => /^[a-f0-9-]{36}\.json$/.test(n))
+  if (names.length <= 64) return
+  const rows = await Promise.all(
+    names.map(async (n) => ({ n, at: (await stat(join(folder, n)).catch(() => ({ mtimeMs: 0 }))).mtimeMs }))
+  )
+  rows.sort((a, b) => b.at - a.at)
+  await Promise.all(rows.slice(64).map(({ n }) => rm(join(folder, n), { force: true })))
+}
+export async function studioFocus({
+  project,
+  revision,
+  picks,
+  frame,
+  region,
+  assetPick,
+  elements,
+  attach,
+  selectionId,
+}) {
   const { p, cache } = await studio()
   if (p.id !== project || p.version !== revision) throw Error('工程已变化，请重新选择')
-  const s = selection(p, picks, frame, region)
+  const s = selection(p, picks, frame, region, assetPick, elements)
   if (s.items.length > 128) throw Error('单次最多引用 128 个片段')
-  const result = { ...s, updated: Date.now(), selectionId: randomUUID() }
+  // A panel that must hand the reference over at the moment of the click
+  // names it first. The content is still resolved here, never taken from it.
+  const result = {
+    ...s,
+    updated: Date.now(),
+    selectionId: selectionId === undefined ? randomUUID() : z.string().uuid().parse(selectionId),
+  }
   await save(join(cache, 'selection.json'), result)
+  const live = !!(result.asset || result.frame || result.items.length)
+  if (live) await remember(cache, result)
+  // Only an editor without its own composer connection hands over to a hook.
+  if (attach !== undefined) await publishReference(home, attach && live ? result : null)
   return result
 }
-export async function studioSelection() {
+export async function studioSelection(selectionId) {
   const { p, cache } = await studio()
+  if (selectionId) {
+    try {
+      const saved = await read(join(history(cache), z.string().uuid().parse(selectionId) + '.json'))
+      if (Date.now() - saved.updated < historyAge) {
+        const live = rebaseSelection(p, saved)
+        if (live) return live
+      }
+    } catch (e) {
+      if (e.code !== 'ENOENT' && !(e instanceof SyntaxError)) throw e
+    }
+  }
   try {
     const saved = restoreSelection(p, await read(join(cache, 'selection.json')))
     if (saved) return saved

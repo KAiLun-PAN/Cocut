@@ -1,6 +1,6 @@
 // A Lab save advances the editable plan only. Encoding and verification are
 // separate operations and never block selection or history navigation.
-import { checkInsert, gesture, manualOptions, historyStep } from './manual.js'
+import { checkInsert, gesture, manualOptions, historyStep, sceneCutGuard } from './manual.js'
 import { prepareInsertAsset } from './insert-asset.js'
 import { activeReports, editTargets } from './activity.js'
 import { randomUUID, createHash } from 'node:crypto'
@@ -75,6 +75,7 @@ function split(row, at, frames, item, primary) {
   ]
 }
 export function scopedOptions(s, selected, edits) {
+  const canSplit = sceneCutGuard(s.edit)
   const options = structuredClone(s.published),
     used = new Set()
   for (const { id, values } of edits) {
@@ -83,6 +84,7 @@ export function scopedOptions(s, selected, edits) {
     used.add(id)
     const full =
       i.timeline.start === i.clipBounds.start && i.timeline.endExclusive === i.clipBounds.endExclusive
+    if (!full) canSplit(id)
     const cue = i.metadata?.cue
     if (i.type === 'caption' || i.type === 'title') {
       if (!full) throw Error('请选中完整的字幕或图文，避免修改框外文字')
@@ -139,8 +141,11 @@ export function scopedOptions(s, selected, edits) {
       if (['scale', 'x', 'y'].some((k) => k in delta)) delta.fit ??= 'pip'
       options.layers = adjustLayers(options.layers, [{ id, ...delta }])
     } else if (i.trackId === 'score' && full) {
-      only(values, ['music'])
-      options.music = values.music
+      // Legacy scores mix generated cue effects into the same file as the
+      // bed. Changing gain would also change those effects.
+      only(values, s.edit.storyboard?.sounds?.length ? ['music'] : ['music', 'gain'])
+      if (values.music !== undefined) options.music = values.music
+      if (values.gain !== undefined) options.musicGain = values.gain
     } else throw Error('当前工具不支持单独修改此对象或范围')
   }
   if (
@@ -186,6 +191,7 @@ export async function studioStatus(project, snapshot) {
     draft: !!p.draft,
     baseVersion: p.baseVersion ?? p.version,
     agents,
+    controlsStamp: p.controlsStamp,
     targets: change?.targets,
     undo: !!(change?.past?.length ?? (change && !change.undo)),
     redo: !!(change?.future?.length ?? change?.undo),
@@ -196,15 +202,18 @@ export async function studioStatus(project, snapshot) {
   }
 }
 
-async function verifySelection(args) {
-  const selected = await studioSelection()
+// A gesture in the editor acts on what is selected now. A reference held by
+// an agent names its own clips, however many picks or edits came after it.
+async function verifySelection(args, current) {
+  const selected = await studioSelection(current ? undefined : args.selectionId)
+  if (selected.elements?.length) throw Error('已选中画面元素，请使用 cocut_lab_scene 的 patch 修改')
   if (
     !selected.items.length ||
     selected.selectionId !== args.selectionId ||
     selected.project !== args.project ||
     selected.version !== args.version
   )
-    throw Error('选区已变化或过期，请重新拖选')
+    throw Error('选区对应的片段已变化，请重新读取选区，读不到时请用户重新选择')
   return selected
 }
 export function checkPlan(s, after, selected, edits) {
@@ -306,10 +315,13 @@ async function persist(ctx, snapshot, check, manifest, options, edit, change) {
   }
 }
 
-export async function commitStudio(input, mode = 'ai') {
+// Scene writes use exactly the same publication lock and history as the timeline.
+// Only the internal scene handler can supply the third argument.
+export async function commitStudio(input, mode = 'ai', scene) {
   const direction = mode === true || mode === 'undo' ? 'undo' : mode === 'redo' ? 'redo' : undefined
   const manual = mode === 'manual'
-  const args = (direction ? versionSchema : manual && input.gesture ? direct : editInput).parse(input)
+  const schema = direction || scene ? versionSchema : manual && input.gesture ? direct : editInput
+  const args = schema.parse(input)
   const ctx = await studio(),
     { dir, p } = ctx
   if (args.project !== p.id || args.version !== p.version) throw Error('工程或版本已变化，请重新选择')
@@ -329,7 +341,7 @@ export async function commitStudio(input, mode = 'ai') {
     throw Error('原片已变化，请重新分析')
   const insert = args.gesture?.type === 'insert' ? args.gesture : null
   const reorder = args.gesture?.type === 'reorder'
-  const selected = direction || insert || reorder ? null : await verifySelection(args)
+  const selected = direction || insert || reorder || scene ? null : await verifySelection(args, manual)
   const current = await receipt(ctx)
   if (manifest.draft && !current) throw Error('草稿版本记录不完整，请重新核对工程')
   const baseVersion = manifest.draft ? manifest.baseVersion : p.version
@@ -373,31 +385,44 @@ export async function commitStudio(input, mode = 'ai') {
   const restore = direction && (direction === 'undo' ? previous.previous : previous.version)
   const options = restore
     ? editSchema.parse(await read(join(dir, 'v' + restore, 'options.json')))
-    : args.gesture
-      ? manualOptions(s, selected, args.gesture, inserted)
-      : scopedOptions(s, selected, args.edits)
-  // Changing stacking order is a metadata operation. Preserve every frame,
+    : scene
+      ? editSchema.parse({ ...published, liteScene: scene.code })
+      : args.gesture
+        ? manualOptions(s, selected, args.gesture, inserted)
+        : scopedOptions(s, selected, args.edits)
+  // Scene and stacking edits are metadata operations. Preserve every frame,
   // placement and cue verbatim, including plans made by older Studio builds.
   const orderOnly = reorder || previous?.action === 'reorder'
-  const next = orderOnly ? { ...edit } : resolvePlan(analysis, s.library, options)
+  const sceneOnly = !!scene || previous?.action === 'scene'
+  const next = orderOnly || sceneOnly ? { ...edit } : resolvePlan(analysis, s.library, options)
+  if (sceneOnly) {
+    if (options.liteScene !== undefined) next.liteScene = options.liteScene
+    else delete next.liteScene
+  }
   if (orderOnly) {
     if (options.trackOrder) next.trackOrder = options.trackOrder
     else delete next.trackOrder
   }
-  if (!direction && !args.gesture) checkPlan(s, next, selected, args.edits)
+  if (!direction && !args.gesture && !scene) checkPlan(s, next, selected, args.edits)
   if (args.gesture && equal(edit, next)) throw Error('片段未变化')
   const edits = reorder
     ? []
     : args.gesture
       ? [{ id: inserted ?? selected.items[0].clip, values: {} }]
       : args.edits
-  const changed = direction ? previous.changed : edits.map((e) => e.id)
+  const changed = direction
+    ? previous.changed
+    : scene
+      ? scene.targets.map((t) => t.clip)
+      : edits.map((e) => e.id)
   const at = orderOnly
     ? undefined
     : direction
       ? previous.at
-      : (args.gesture?.at ??
-        Math.min(...selected.items.filter((i) => changed.includes(i.clip)).map((i) => i.timeline.start)))
+      : scene
+        ? scene.at
+        : (args.gesture?.at ??
+          Math.min(...selected.items.filter((i) => changed.includes(i.clip)).map((i) => i.timeline.start)))
   if (edits?.some((e) => e.values.all)) {
     for (const [index, c] of next.captions.entries()) {
       const id = 'caption-' + index
@@ -416,7 +441,7 @@ export async function commitStudio(input, mode = 'ai') {
           pickup: insert.asset,
         },
       ]
-    : editTargets(p, selected, edits, previous)
+    : (scene?.targets ?? editTargets(p, selected, edits, previous))
   const change = {
     token: randomUUID(),
     past,
@@ -424,6 +449,7 @@ export async function commitStudio(input, mode = 'ai') {
     author,
     direction,
     ...(orderOnly ? { action: 'reorder' } : {}),
+    ...(sceneOnly ? { action: 'scene', by: scene?.actor, note: scene?.note } : {}),
     targets:
       direction || manual
         ? targets.map((t) => ({
@@ -442,7 +468,9 @@ export async function commitStudio(input, mode = 'ai') {
     fingerprint: fingerprint(options),
   }
   const check = async () => {
-    if (selected) await verifySelection(args)
+    if (selected) await verifySelection(args, manual)
+    if (scene?.selectionId && (await studioSelection(scene.selectionId)).selectionId !== scene.selectionId)
+      throw Error('选区已变化，请重新读取')
     const latest = await studio()
     if (latest.dir !== dir || latest.p.version !== p.version) throw changedOnDisk()
   }

@@ -22,7 +22,44 @@ function sourceResult(result) {
   }
 }
 
+// Use the host's default Context group, as in CoCut. Keep timecodes and
+// object names on the individual attachments, never on a second group.
 export function references(s) {
+  if (s?.asset) {
+    const { id, name, kind, revision, from, frames, endExclusive, time } = s.asset
+    if (s.frame || s.items.length || !id || !name) throw Error('请重新选择素材')
+    const ref = {
+      editor: 'cocut-lab',
+      type: 'asset',
+      asset: id,
+      kind,
+      name,
+      mediaRevision: revision,
+      project: s.project,
+      projectName: s.projectName,
+      origin: s.origin,
+      revision: s.revision,
+      version: s.version,
+      rate: s.rate,
+      unit: s.unit,
+      from,
+      frames,
+      sourceEndExclusive: endExclusive,
+      sourceTime: time,
+    }
+    return [
+      {
+        type: 'text',
+        text: JSON.stringify({ selectionId: s.selectionId, cocut: ref }),
+        _meta: {
+          'openai/title': '素材 · ' + name.slice(0, 32) + (time ? ' · ' + time : ''),
+          'openai/description': [s.projectName, 'v' + s.revision, frames ? frames + ' 帧' : '图片']
+            .filter(Boolean)
+            .join(' · '),
+        },
+      },
+    ]
+  }
   if (!s?.items?.length && !s?.frame) return []
   if (s.items.length > 128) throw Error('单次最多引用 128 个片段')
   const span = (range) =>
@@ -54,6 +91,7 @@ export function references(s) {
       clip: i.clip,
       track: i.track,
       trackId: i.trackId,
+      role: i.role,
       type: i.type,
       name: i.name,
       at,
@@ -80,6 +118,20 @@ export function references(s) {
     const cocut = {
       editor: 'cocut-lab',
       type: 'frame',
+      ...(s.elements?.length
+        ? {
+            elements: s.elements.map(({ id, name, type, scene, clip, text, start, endExclusive }) => ({
+              id,
+              name,
+              type,
+              scene,
+              clip,
+              text,
+              start,
+              endExclusive,
+            })),
+          }
+        : {}),
       project: s.project,
       projectName: s.projectName,
       origin: s.origin,
@@ -105,13 +157,20 @@ export function references(s) {
         type: 'text',
         text,
         _meta: {
-          'openai/title': (region ? '画面区域 · ' : '单帧 · ') + time,
-          'openai/description':
-            (s.version ? 'Studio v' + s.version + ' · ' : '') +
-            s.rate +
-            ' fps · ' +
-            items.length +
-            ' 个片段',
+          'openai/title': s.elements?.length
+            ? (s.elements.length === 1
+                ? s.elements[0].name + (s.elements[0].text ? ' · ' + s.elements[0].text.slice(0, 24) : '')
+                : s.elements.length + ' 个元素') +
+              ' · ' +
+              time
+            : (region ? '画面区域 · ' : '单帧 · ') + time,
+          'openai/description': s.elements?.length
+            ? s.elements[0].scene + ' · v' + s.version + ' · 第 ' + at + ' 帧'
+            : (s.version ? 'Studio v' + s.version + ' · ' : '') +
+              s.rate +
+              ' fps · ' +
+              items.length +
+              ' 个片段',
         },
       },
     ]
@@ -142,6 +201,7 @@ export function references(s) {
       clip: i.clip,
       track: i.track,
       trackId: i.trackId,
+      role: i.role,
       type: i.type,
       name: i.name,
       asset: i.asset,
@@ -171,6 +231,7 @@ export function references(s) {
     }
   })
 }
+
 export function annotationMetadata(s) {
   const a = s.frame?.at ?? Math.min(...s.items.map((i) => i.timeline.start)),
     b = s.frame?.endExclusive ?? Math.max(...s.items.map((i) => i.timeline.endExclusive))

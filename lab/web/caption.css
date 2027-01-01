@@ -52,3 +52,22 @@
   padding: 5px 8px;
   border-radius: 4px;
 }
+#stage > .stageText {
+  position: absolute;
+  z-index: 20000;
+  pointer-events: auto;
+  user-select: text;
+  touch-action: auto;
+  cursor: text;
+  margin: 0;
+  padding: 0 3px;
+  height: 1.35em;
+  line-height: 1.35;
+  font-weight: 700;
+  text-align: center;
+  border: 0;
+  outline: 1px solid var(--hi);
+  border-radius: 3px;
+  background: #141416;
+  color: #fff;
+}

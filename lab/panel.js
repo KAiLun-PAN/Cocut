@@ -5,13 +5,17 @@ import { inVideoProject, launchVideo, videoRoute } from './video-result.js'
 import { z } from 'zod'
 import { references } from './web/references.js'
 import { rm, mkdir, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { spawn } from 'node:child_process'
 import { setTimeout as wait } from 'node:timers/promises'
 import { request, root } from './bridge.js'
 
-const uri = 'ui://cocut-lab/panel-093.html'
-export const resultUri = 'ui://cocut-lab/result-093.html'
+// These name the launch protocol, not the plugin release. Desktop can pair
+// a fresh descriptor with an existing conversation's 0.9.3+ server.
+// A host may keep the page it fetched for an address. Raise the number
+// whenever the page changes, together with `build` in native.js.
+const uri = 'ui://cocut-lab/panel-097.html'
+export const resultUri = 'ui://cocut-lab/result-097.html'
 const mimeType = 'text/html;profile=mcp-app'
 const here = import.meta.dirname
 
@@ -35,7 +39,7 @@ export async function ensureLab() {
       await mkdir(lock)
       break
     } catch (e) {
-      if (e.code !== 'EEXIST' || i === 59) throw Error('请检查本机 CoCut Lab 启动状态')
+      if (e.code !== 'EEXIST' || i === 59) throw Error('请检查本机 CoCut 启动状态')
       await wait(100)
       if (await online()) return
     }
@@ -53,15 +57,19 @@ export async function ensureLab() {
       if (await online()) return
       if (child.exitCode !== null) break
     }
-    throw Error('无法启动 CoCut Lab')
+    throw Error('无法启动 CoCut')
   } finally {
     await rm(lock, { recursive: true, force: true })
   }
 }
-export function registerLabPanel(mcp) {
+export async function registerLabPanel(mcp) {
+  // Capture both documents with the same modules as this server. Rereading
+  // web/ after an in-place update mixes a new entry point with an old bundler.
+  // Only the UI is cached. Each launch still reads the live project.
+  const [panelHtml, resultHtml] = await Promise.all([appHtml(), appHtml(undefined, 'launch')])
   registerEditor(mcp, ensureLab)
   mcp.registerResource(
-    'CoCut Lab selection',
+    'CoCut selection',
     new ResourceTemplate('cocut://projects/{project}/selection', { list: undefined }),
     { mimeType: 'application/json' },
     async (url, { project }) =>
@@ -79,7 +87,7 @@ export function registerLabPanel(mcp) {
               text: JSON.stringify({
                 project,
                 selectionId: s.selectionId,
-                live: !!(s.frame || s.items.length),
+                live: !!(s.asset || s.frame || s.items.length),
                 references: references(s).map((b) => JSON.parse(b.text).cocut),
               }),
             },
@@ -88,12 +96,20 @@ export function registerLabPanel(mcp) {
       })
   )
   const launch = async ({ path } = {}) => {
-    if (path) return launchVideo({ project: path.slice('/video/'.length) })
     const linked = await binding()
+    const id = path?.slice('/video/'.length)
+    // The default Studio project has an ordinary ID and opens without a path.
+    if (id && !(linked && basename(linked) === id)) {
+      if (!/^[a-f0-9]{8}-[a-f0-9]{4}-8/.test(id))
+        throw Error(
+          '对话内面板只能打开默认工程和用本地视频创建的工程。这个工程请用 cocut_lab_link 返回的链接打开'
+        )
+      return launchVideo({ project: id })
+    }
     if (!linked) await ensureLab()
     const { p } = linked ? await studio() : await request('state')
     return {
-      content: [{ type: 'text', text: 'CoCut Lab' }],
+      content: [{ type: 'text', text: 'CoCut' }],
       structuredContent: { project: p.id, defaultProject: true },
       _meta: { 'cocut/default': true },
     }
@@ -102,8 +118,9 @@ export function registerLabPanel(mcp) {
     mcp.registerTool(
       'cocut_lab_' + (type === 'thread' ? 'panel' : 'open'),
       {
-        title: 'CoCut Lab',
-        description: 'Open the local CoCut Lab timeline with native selection references.',
+        title: 'CoCut',
+        description:
+          'Show CoCut inside the conversation, for hosts that render MCP Apps. Use it only when the user asks for the in-conversation panel. Otherwise open the launchUrl from cocut_lab_link in the host browser pane (Claude desktop: the Browser pane, Codex: the right browser), where the editor stays beside the chat. Pass path /video/<project> for a project that cocut_lab_link made from a local video, or nothing for the default project. The result also carries a plain link for hosts that draw no panel.',
         inputSchema: type === 'global' ? { path: videoRoute.optional() } : {},
         _meta: {
           ui: type === 'thread' ? { resourceUri: uri, visibility: ['app'] } : { resourceUri: resultUri },
@@ -118,8 +135,8 @@ export function registerLabPanel(mcp) {
   mcp.registerTool(
     'cocut_lab_shortcut',
     {
-      title: 'CoCut Lab',
-      description: 'Open the installed CoCut Lab in this conversation.',
+      title: 'CoCut',
+      description: 'Open the installed CoCut in this conversation.',
       inputSchema: {
         file: z.object({
           name: z.string().regex(/^[^/\\\x00-\x1f]+\.cocutlab$/i),
@@ -139,33 +156,38 @@ export function registerLabPanel(mcp) {
         {
           uri: url.href,
           mimeType,
-          text: await appHtml(undefined, url.href.startsWith('ui://cocut-lab/result-') ? 'launch' : null),
+          text: url.href.startsWith('ui://cocut-lab/result-') ? resultHtml : panelHtml,
           _meta: {
-            ui: { csp: { resourceDomains: ['blob:'] } },
+            // Hosts with a side pane open the editor there, as Codex does.
+            ui: {
+              csp: { resourceDomains: ['blob:'] },
+              availableDisplayModes: ['inline', 'fullscreen'],
+              preferredDisplayMode: 'fullscreen',
+            },
             'openai/ui': { availableDisplayModes: ['fullscreen'], preferredDisplayMode: 'fullscreen' },
           },
         },
       ],
     }
   }
-  mcp.registerResource('CoCut Lab', uri, { mimeType }, view)
-  mcp.registerResource('CoCut Lab video', resultUri, { mimeType }, view)
+  mcp.registerResource('CoCut', uri, { mimeType }, view)
+  mcp.registerResource('CoCut video', resultUri, { mimeType }, view)
   mcp.registerResource(
-    'CoCut Lab cached video',
+    'CoCut cached video',
     new ResourceTemplate('ui://cocut-lab/result-{version}.html', { list: undefined }),
     { mimeType },
     async (url, { version }) => {
-      if (!/^09[0-2]$/.test(version)) throw Error('请刷新插件列表')
+      if (!/^09[0-7]$/.test(version)) throw Error('请刷新插件列表')
       return view(url)
     }
   )
   // A still-open client can retain the tool descriptor from a previous build.
   mcp.registerResource(
-    'CoCut Lab cached entry',
+    'CoCut cached entry',
     new ResourceTemplate('ui://cocut-lab/panel-{version}.html', { list: undefined }),
     { mimeType },
     async (url, { version }) => {
-      if (!/^(?:05[0-9]|06[0-9]|070|071|080|09[0-2])$/.test(version)) throw Error('请刷新插件列表')
+      if (!/^(?:05[0-9]|06[0-9]|070|071|080|09[0-7])$/.test(version)) throw Error('请刷新插件列表')
       return view(url)
     }
   )

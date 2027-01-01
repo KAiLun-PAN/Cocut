@@ -6,6 +6,7 @@ import { editSubtitle, retimeSubtitles } from '../public/changes.js'
 import { checkLayers, cutAt, laneAccepts, primaryOf, retimeLayers } from '../public/multitrack.js'
 import { editSchema } from '../lib/options.js'
 import { defaultTrackOrder, reorderTracks } from '../lib/track-order.js'
+import { sceneLang } from './web/scene.js'
 const frame = z.number().int().nonnegative()
 const layers = ['v2', 'v3', 'a2', 'a3']
 export const gesture = z.discriminatedUnion('type', [
@@ -32,6 +33,22 @@ export const gesture = z.discriminatedUnion('type', [
     })
     .strict(),
 ])
+
+// A split assigns a fresh ID to one side. Until a scene can span disjoint
+// placements, never silently replace half an edited graphic with its source.
+// Parse once per operation, only when the edit really creates a cut.
+export function sceneCutGuard(edit) {
+  let bound
+  return (id) => {
+    if (!edit?.liteScene) return
+    if (!bound) {
+      const model = sceneLang.read(edit.liteScene)
+      if (!model.ok) throw Error('无法读取画面元素，已停止分割')
+      bound = new Set(model.scenes.filter((s) => s.elements.length).map((s) => s.opts.clip))
+    }
+    if (bound.has(id)) throw Error('分割会丢失可编辑元素，请调整整段或在片段边界操作')
+  }
+}
 
 // Resolve a drag from the displayed asset list, never a client-supplied path,
 // revision, duration or library ID. Validate before materializing a new asset.
@@ -98,11 +115,13 @@ function insertOptions(s, op, id) {
     return editSchema.parse(opts)
   }
 
+  const canSplit = sceneCutGuard(s.edit)
   const rows = primaryOf(s.edit)
   let index = s.edit.spans.findIndex((r) => at < r.at + r.to - r.from)
   if (index < 0) index = rows.length
   else if (at !== s.edit.spans[index].at) {
     const row = { ...rows[index], at: s.edit.spans[index].at }
+    canSplit(row.id)
     rows.splice(index, 1, ...cutAt(row, at, 'part-' + randomUUID()))
     index++
   }
@@ -115,6 +134,7 @@ function insertOptions(s, op, id) {
     opts.layers = opts.layers.flatMap((c) => {
       if (c.follow === false || c.at + c.frames <= at) return [c]
       if (c.at >= at) return [{ ...c, at: c.at + frames }]
+      canSplit(c.id)
       const [left, right] = cutAt(c, at, 'part-' + randomUUID())
       return [left, { ...right, at: at + frames }]
     })
@@ -142,6 +162,7 @@ export function manualOptions(s, selected, op, inserted) {
     item.timeline.endExclusive !== item.clipBounds.endExclusive
   )
     throw Error('请先点选一个完整片段')
+  if (op.type === 'split') sceneCutGuard(s.edit)(item.clip)
   const main = item.trackId === 'v1'
   if (
     op.track &&

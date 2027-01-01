@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { mkdir, mkdtemp, readFile, writeFile, readdir, stat, rm, cp } from 'node:fs/promises'
 import { plan } from '../../lib/edit.js'
 import { editSchema } from '../../lib/options.js'
-import { studioFocus, studio } from '../studio.js'
+import { studioFocus, studioSelection, studio } from '../studio.js'
 import { submitManual, commitStudio, studioStatus } from '../writeback.js'
 
 const read = async (file) => JSON.parse(await readFile(file, 'utf8'))
@@ -91,6 +91,18 @@ async function fixture(t) {
   return { select, project, dir, path, analysis, options, manifest }
 }
 
+test('面板可为引用预先命名，内容仍由服务端解析，非法编号被拒绝', async (t) => {
+  const { project } = await fixture(t)
+  const selectionId = '3f2b1c9e-8a47-4d1c-9b6e-2f5a7c0d4e11'
+  const named = await studioFocus({ project, revision: 1, picks: { 'caption-0': null }, selectionId })
+  assert.equal(named.selectionId, selectionId)
+  assert.equal(named.items[0].clip, 'caption-0')
+  assert.equal((await studioSelection(selectionId)).selectionId, selectionId)
+  await assert.rejects(
+    studioFocus({ project, revision: 1, picks: { 'caption-0': null }, selectionId: '../x' })
+  )
+})
+
 test('并发移动只能提交一次，原片与成片不变，保留扩展字段和历史素材版本', async (t) => {
   const { select, dir, manifest } = await fixture(t)
   const args = { ...(await select('caption-0')), gesture: { type: 'move', at: 8 } }
@@ -111,6 +123,34 @@ test('并发移动只能提交一次，原片与成片不变，保留扩展字�
   assert.equal((await read(join(dir, 'v1', 'edit.json'))).captions[0].start, 0.2)
   assert.equal(await readFile(join(dir, 'v1', 'cut.mp4'), 'utf8'), 'prior verified output')
   assert.ok(!(await readdir(dir)).some((n) => n.startsWith('.draft-')))
+})
+
+test('较早的引用在再次选择和 AI 修改后仍可读取和续改，片段删除后失效', async (t) => {
+  const { select, project } = await fixture(t)
+  const a = await select('caption-0')
+  const b = await select('caption-1')
+  assert.equal((await studioSelection(a.selectionId)).items[0].clip, 'caption-0')
+  assert.equal((await studioSelection()).selectionId, b.selectionId)
+  const edit = (version, text) =>
+    commitStudio({
+      project,
+      version,
+      selectionId: a.selectionId,
+      edits: [{ id: 'caption-0', values: { text } }],
+    })
+  assert.equal((await edit(1, '第一次')).version, 2)
+  const moved = await studioSelection(a.selectionId)
+  assert.deepEqual([moved.version, moved.rebasedFrom, moved.items[0].text], [2, 1, '第一次'])
+  assert.equal((await edit(2, '第二次')).version, 3)
+  // The other caption takes over the ID "caption-0". It must not inherit the reference.
+  await submitManual({ ...(await select('caption-0', 3)), gesture: { type: 'remove' } })
+  assert.equal((await studio()).p.clips.find((c) => c.id === 'caption-0').text, '后句')
+  assert.notEqual((await studioSelection(a.selectionId)).selectionId, a.selectionId)
+  await assert.rejects(edit(4, '删除后'), /选区/)
+  await assert.rejects(
+    edit(4, '乱写').then(() => studioSelection(randomUUID())),
+    /选区/
+  )
 })
 
 test('过期选区、原片变化和已有版本均拒绝写入，不覆盖另一位编辑的内容', async (t) => {

@@ -3,15 +3,25 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>CoCut Lab · 多轨剪辑台</title>
+    <title>CoCut · 多轨剪辑台</title>
     <link rel="icon" href="cocut.svg" />
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="caption.css" />
     <link rel="stylesheet" href="drag.css" />
+    <link rel="stylesheet" href="v2.css" />
   </head>
   <body>
     <header>
       <div class="brand"><img src="cocut.svg" alt="" />CoCut</div>
+      <button
+        id="toggleLibrary"
+        data-icon="panelLeft"
+        aria-controls="libraryPanel"
+        aria-expanded="false"
+        title="展开素材"
+      >
+        素材
+      </button>
       <div id="project"></div>
       <div class="actions">
         <small id="renderStatus" role="status" hidden></small>
@@ -24,7 +34,6 @@
           popovertarget="log"
         ></button>
         <button id="more" title="更多" aria-label="更多" data-icon="more" popovertarget="menu"></button>
-        <button id="download" hidden></button>
         <button class="primary" id="export" data-icon="export">导出视频</button>
       </div>
       <div id="log" popover>
@@ -32,7 +41,9 @@
         <div id="history"></div>
       </div>
       <div id="menu" popover>
+        <button id="download" hidden></button>
         <button id="switchProject" data-icon="layers" hidden></button>
+        <button id="attachToggle" data-icon="link" hidden></button>
         <button id="plugin" data-icon="layers">新类型</button>
         <button id="json" data-icon="code">工程 JSON</button>
         <button id="reset" title="恢复体验工程，可撤销" data-icon="undo">重置副本</button>
@@ -40,10 +51,10 @@
       <div id="requests" popover></div>
     </header>
     <main>
-      <aside class="library">
+      <aside class="library" id="libraryPanel" hidden>
         <div class="row heading">
-          <b>素材</b
-          ><button id="import" data-icon="plus" title="导入素材" aria-label="导入素材">导入</button>
+          <b>素材</b>
+          <button id="import" data-icon="plus" title="添加本地素材" aria-label="添加本地素材"></button>
         </div>
         <input
           type="file"
@@ -112,20 +123,12 @@
           </div>
         </div>
       </section>
-      <aside class="inspector" oai-annotation-container>
-        <div class="row heading">
-          <b id="sectionTitle">工程</b>
-          <button id="details" title="选区信息" aria-label="选区信息" data-icon="code" hidden></button>
-        </div>
-        <div id="selection" hidden>
+      <aside class="inspector" id="inspectorPanel" aria-label="调节面板" hidden>
+        <div id="selection">
+          <div id="v2params"><div id="v2fields"></div></div>
           <div id="inspect"></div>
-          <div class="row" id="refRow">
-            <span id="refStatus" role="status"></span>
-            <button id="annotate" hidden title="打开 GPT 原生标注">引用到对话</button>
-            <button id="copy" title="复制选区" aria-label="复制选区" data-icon="copy"></button>
-          </div>
+          <div id="handoff"></div>
         </div>
-        <div id="summary"></div>
       </aside>
     </main>
     <section class="timeline">
@@ -166,6 +169,19 @@
             disabled
           ></button>
           <span id="tip">拖选片段</span>
+          <div id="refBar" role="status" hidden>
+            <i aria-hidden="true"></i><span id="refText"></span><span id="refWhere"></span>
+            <button id="refAttach" title="把这次引用放进对话输入框" hidden><span>附到输入框</span></button>
+            <button
+              id="refCopy"
+              data-icon="copy"
+              title="复制引用，可粘贴到任意 Agent 的输入框 ⇧C"
+              aria-label="复制引用"
+              aria-keyshortcuts="Shift+C"
+            >
+              <span>复制</span>
+            </button>
+          </div>
         </div>
         <div id="previewing" hidden>
           <span>提案预览</span><button id="exitPreview">退出预览</button

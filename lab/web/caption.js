@@ -1,9 +1,10 @@
+import { editStageText } from './core.js'
 import { textBounds, textLayer } from './paint.js'
 import { captionLayout } from './graphics.js'
 
 // Studio paints live subtitles at the track's own depth. The overlay provides
 // only the hit target and guides, including during frame-by-frame scrubbing.
-export function captionPreview({ stage, p, c, move }) {
+export function captionPreview({ stage, p, c, field, move, startDrag, endDrag }) {
   const layer = document.createElement('div')
   layer.className = 'captionOverlay'
   layer.hidden = true
@@ -16,8 +17,8 @@ export function captionPreview({ stage, p, c, move }) {
   handle.className = 'editableCaption'
   handle.tabIndex = 0
   handle.role = 'group'
-  handle.title = '拖动字幕，方向键微调，按住 Shift 加快'
-  handle.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight ArrowUp ArrowDown')
+  handle.title = '点击改字，拖动字幕，方向键微调，按住 Shift 加快'
+  handle.setAttribute('aria-keyshortcuts', 'Enter ArrowLeft ArrowRight ArrowUp ArrowDown')
   if (p.studio) layer.append(handle)
   else layer.append(canvas, handle)
   stage.append(layer)
@@ -48,6 +49,20 @@ export function captionPreview({ stage, p, c, move }) {
     }
   }
 
+  function editText() {
+    if (!box || layer.hidden) return
+    editStageText(
+      stage,
+      field,
+      {
+        x: (box.left + box.width / 2) / w,
+        y: (box.top + box.height / 2) / h,
+        width: box.width / w,
+        size: (box.size * (box.scale ?? 1)) / h,
+      },
+      '字幕内容'
+    )
+  }
   function place(x, y) {
     const pos = layout(Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y)))
     move(pos.x / w, pos.y / h)
@@ -61,9 +76,9 @@ export function captionPreview({ stage, p, c, move }) {
   }
   function cancel() {
     if (!drag) return
-    const { x, y } = drag
+    const { moved } = drag
     release()
-    move(x, y)
+    if (moved) endDrag(true)
   }
   handle.onpointerdown = (event) => {
     if (event.button !== 0 || drag) return
@@ -71,12 +86,17 @@ export function captionPreview({ stage, p, c, move }) {
     handle.focus({ preventScroll: true })
     handle.setPointerCapture(event.pointerId)
     drag = { id: event.pointerId, x: box.x / w, y: box.y / h, startX: event.clientX, startY: event.clientY }
-    layer.classList.add('captionDragging')
   }
   handle.onpointermove = (event) => {
     if (drag?.id !== event.pointerId) return
     const { width, height } = stage.getBoundingClientRect()
     if (!width || !height) return
+    if (!drag.moved) {
+      if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 4) return
+      drag.moved = true
+      startDrag()
+      layer.classList.add('captionDragging')
+    }
     const x = drag.x + (event.clientX - drag.startX) / width
     const y = drag.y + (event.clientY - drag.startY) / height
     const centered = !event.altKey && Math.abs(x - 0.5) * width < 4
@@ -84,10 +104,19 @@ export function captionPreview({ stage, p, c, move }) {
     place(centered ? 0.5 : x, y)
   }
   handle.onpointerup = handle.onlostpointercapture = (event) => {
-    if (drag?.id === event.pointerId) release()
+    if (drag?.id !== event.pointerId) return
+    const { moved } = drag
+    release()
+    if (moved) endDrag(false)
+    else if (event.type === 'pointerup') editText()
   }
   handle.onpointercancel = cancel
   handle.onkeydown = (event) => {
+    if (event.key === 'Enter' && !drag) {
+      event.preventDefault()
+      event.stopPropagation()
+      return editText()
+    }
     if (event.key === 'Escape' && drag) {
       event.stopPropagation()
       cancel()
@@ -101,8 +130,8 @@ export function captionPreview({ stage, p, c, move }) {
     place(box.x / w + (step * dir[0]) / p.width, box.y / h + (step * dir[1]) / p.height)
   }
   function hide() {
-    release()
     layer.hidden = true
+    cancel()
   }
   // Stage media ignore pointer events. A full-frame primary above the caption
   // must not leave a hidden drag target blocking ordinary frame selection.

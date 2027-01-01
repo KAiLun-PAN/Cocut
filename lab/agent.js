@@ -4,7 +4,13 @@ import { readFileSync, copyFileSync } from 'node:fs'
 import { basename, join, extname } from 'node:path'
 const [command = 'selection', path, type, source] = process.argv.slice(2)
 import { request, root } from './bridge.js'
-if (command === 'studio-export') {
+if (command === 'studio-scene' || command === 'studio-controls') {
+  const run =
+    command === 'studio-scene'
+      ? (await import('./scene-store.js')).sceneFromAgent
+      : (await import('./control-store.js')).controlsFromAgent
+  console.log(JSON.stringify(await run(JSON.parse(readFileSync(0, 'utf8'))), null, 2))
+} else if (command === 'studio-export') {
   const { startExport } = await import('./export.js')
   console.log(JSON.stringify(await startExport(JSON.parse(readFileSync(0, 'utf8')))))
 } else if (command === 'studio-progress') {
@@ -20,9 +26,9 @@ if (command === 'studio-export') {
   console.log(JSON.stringify(data, null, 2))
 } else if (command === 'studio-selection' || command === 'studio-state') {
   const { studio, studioSelection } = await import('./studio.js')
-  const data = command === 'studio-state' ? (await studio()).p : await studioSelection()
+  const data = command === 'studio-state' ? (await studio()).p : await studioSelection(path)
   if (command === 'studio-state') for (const a of data.assets) delete a.wave
-  if (path && path !== data.selectionId) throw Error('选区已改变，请重新选择')
+  if (path && path !== data.selectionId) throw Error('选区对应的片段已不存在，请重新选择')
   console.log(JSON.stringify(data, null, 2))
   process.exitCode = 0
 } else {

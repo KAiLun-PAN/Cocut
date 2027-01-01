@@ -587,3 +587,17 @@ test('独立成片只导入一次，落轨后结束短回放', () => {
   assert.ok(plan.assets[0].delay < plan.clips[0].lift && plan.clips[0].delay < plan.end && plan.end < 4000)
   assert.equal(plan.clips[0].event.actor, '剪辑')
 })
+
+test('场景文字变更沿用原片段，只让光标落在实际更新的画面上', () => {
+  const clips = ['intro', 'card'].map((id, i) => ({ id, track: 'v2', at: i * 25, frames: 25 }))
+  const before = { assets: [], clips, edit: { liteScene: "scene('card',{clip:'card'},[text('旧')])" } }
+  const after = { ...before, edit: { liteScene: "scene('card',{clip:'card'},[text('新')])" } }
+  const plan = updatePlan(before, after, ['card'])
+  assert.deepEqual(
+    plan.updates.map((c) => c.clip),
+    ['card']
+  )
+  assert.deepEqual(plan.assets, [])
+  assert.equal(updatePlan(after, after, ['card']).updates.length, 0)
+  assert.equal(updatePlan(before, after, []).updates.length, 0)
+})

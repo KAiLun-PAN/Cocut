@@ -135,6 +135,21 @@ test('干净安装生成真实可编辑样例，重复设置保留人工修改�
     assert.equal(await download(await studio(), job.id), state.export.path)
     assert.ok((await readFile(state.export.path)).length > 1000)
     await assert.rejects(download(await studio(), 'wrong-id'), /不可用/)
+    // A second format of the same cut keeps the first one findable.
+    assert.equal(state.exports, undefined)
+    const second = await startExport({ project: p.id, version: 5, format: 'mp3' })
+    let after = await studioProgress(p.id)
+    while (after.export.status === 'exporting' && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      after = await studioProgress(p.id)
+    }
+    assert.equal(after.export.status, 'complete', after.export.error)
+    assert.deepEqual([after.export.id, after.export.delivery.format], [second.id, 'mp3'])
+    assert.deepEqual(
+      after.exports.map((item) => [item.id, item.path, item.delivery.format]),
+      [[job.id, state.export.path, 'mp4']]
+    )
+    assert.ok((await readFile(after.export.path)).length > 1000)
     for (let version = 2; version <= 5; version++)
       assert.deepEqual((await readdir(join(dir, 'v' + version))).sort(), [
         'change.json',

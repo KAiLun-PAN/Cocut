@@ -221,11 +221,12 @@ function submit(b) {
     label = String(b.label || '更新工程').slice(0, 120)
   if (b.action === 'focus') {
     if (b.project !== undefined && b.project !== p.id) throw Error('工程已变化，请重新选择')
-    const context = selection(p, b.picks, b.frame, b.region)
+    const context = selection(p, b.picks, b.frame, b.region, b.assetPick)
     const instruction = String(b.instruction || '').slice(0, 2000)
     const same =
       focused?.revision === p.revision &&
       focused.instruction === instruction &&
+      JSON.stringify(focused.asset) === JSON.stringify(context.asset) &&
       JSON.stringify(focused.frame) === JSON.stringify(context.frame) &&
       JSON.stringify(focused.items) === JSON.stringify(context.items)
     return setFocus({
@@ -403,6 +404,12 @@ const server = createServer(async (req, res) => {
         'zoom.js',
         'player.js',
         'app.js',
+        'scene.js',
+        'scene-render.js',
+        'v2.js',
+        'v2.css',
+        'drop-media.js',
+        'controls.js',
         'crew.js',
         'swarm.js',
         'core.js',
@@ -423,5 +430,5 @@ const server = createServer(async (req, res) => {
 server.listen(Number(resume?.port || 0), '127.0.0.1', () => {
   origin = 'http://127.0.0.1:' + server.address().port
   writeFileSync(join(root, 'endpoint'), origin + prefix, { mode: 0o600 })
-  console.log('CoCut Lab', origin + prefix)
+  console.log('CoCut', origin + prefix)
 })

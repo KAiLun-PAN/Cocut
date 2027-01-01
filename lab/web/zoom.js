@@ -158,8 +158,68 @@ export function timelineZoom({ timeline, scroll, slider, redraw, ready }) {
     })
 }
 
-// The split belongs to this workspace, not to a revision of the film.
-// Preserve the chosen fraction as the host opens or closes its composer.
+// Move only the floating surfaces. Retain offsets from their respective
+// edges while the preview resizes or a different inspector takes over.
+export function floatPanels(main, moved) {
+  const trim = main.querySelector('#sourceTrim')
+  const transport = main.querySelector('.transport')
+  const panels = main.querySelectorAll('aside')
+  for (const panel of panels) {
+    let dx = 0,
+      dy = 0,
+      drag
+    const handle = (e) =>
+      !e.target.closest('button, input, select, textarea') &&
+      e.target.closest('.heading, .v2-title, #inspect > .row:first-child')
+    const place = () => {
+      if (panel.hidden || (!dx && !dy && !panel.style.translate)) return
+      const edge = panel.offsetTop
+      const width = main.clientWidth - 2 * edge - panel.offsetWidth
+      const height =
+        main.clientHeight - 2 * edge - transport.offsetHeight - trim.offsetHeight - panel.offsetHeight
+      const sign = panel.id === 'libraryPanel' ? 1 : -1
+      const x = sign * Math.max(0, Math.min(width, dx * sign))
+      const y = Math.max(0, Math.min(height, dy))
+      panel.style.translate = x || y ? x + 'px ' + y + 'px' : ''
+      moved()
+    }
+    const resize = new ResizeObserver(place)
+    for (const el of [main, panel, trim, transport]) resize.observe(el)
+    panel.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary || e.button !== 0) return
+      const grip = handle(e)
+      for (const other of panels)
+        other.classList.toggle('inFront', other === panel && !!(grip || panel.style.translate))
+      if (!grip) return
+      e.preventDefault()
+      const rect = panel.getBoundingClientRect(),
+        base = main.getBoundingClientRect()
+      drag = {
+        id: e.pointerId,
+        x: e.clientX - (rect.left - base.left - panel.offsetLeft),
+        y: e.clientY - (rect.top - base.top - panel.offsetTop),
+      }
+      grip.setPointerCapture(e.pointerId)
+    })
+    panel.addEventListener('pointermove', (e) => {
+      if (drag?.id !== e.pointerId) return
+      dx = e.clientX - drag.x
+      dy = e.clientY - drag.y
+      place()
+    })
+    panel.addEventListener('lostpointercapture', (e) => {
+      if (e.pointerId === drag?.id) drag = null
+    })
+    panel.addEventListener('dblclick', (e) => {
+      if (!handle(e)) return
+      dx = dy = 0
+      panel.classList.remove('inFront')
+      place()
+    })
+  }
+}
+
+// Keep the workspace split proportional when the window itself resizes.
 export function timelineHeight(handle, redraw) {
   const key = 'cocut.timelineHeight'
   const body = document.body

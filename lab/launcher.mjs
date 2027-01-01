@@ -51,7 +51,7 @@ async function withLock(dir, task) {
   } catch (e) {
     if (e.code !== 'EEXIST') throw e
     // Downloads, npm and smoke all have deadlines well below this limit.
-    if (Date.now() - (await lstat(lock)).mtimeMs < 600_000) throw Error('CoCut Lab 正在更新')
+    if (Date.now() - (await lstat(lock)).mtimeMs < 600_000) throw Error('CoCut 正在更新')
     await rmdir(lock)
     await mkdir(lock)
   }
@@ -71,8 +71,8 @@ async function inspect({ root, version }) {
     !stable(pkg.version) ||
     (version !== undefined && pkg.version !== version)
   )
-    throw Error('CoCut Lab 安装包名称或版本不匹配')
-  if (!(await lstat(entry(root))).isFile()) throw Error('CoCut Lab 入口无效')
+    throw Error('CoCut 安装包名称或版本不匹配')
+  if (!(await lstat(entry(root))).isFile()) throw Error('CoCut 入口无效')
   return { root, version: pkg.version }
 }
 
@@ -157,7 +157,7 @@ async function archive(request, release) {
     createHash('sha256').update(bytes).digest('hex') !== hash ||
     (asset.digest && asset.digest !== 'sha256:' + hash)
   )
-    throw Error('CoCut Lab SHA256 校验失败')
+    throw Error('CoCut SHA256 校验失败')
   return bytes
 }
 
@@ -249,11 +249,18 @@ async function install(dir, version, bytes) {
       {
         cwd: stage,
         env: { PATH: path, HOME: process.env.HOME },
-        timeout: 120_000,
+        timeout: 240_000,
         killSignal: 'SIGKILL',
       }
-    ).catch(() => {
-      throw Error('npm 安装失败或超时')
+    ).catch((error) => {
+      // Name the cause. The npm log itself can hold local paths.
+      const code = String(error.stderr || '').match(/npm error code (\w+)/)?.[1]
+      const reason = error.killed
+        ? '下载依赖超过 4 分钟，请检查网络后重试'
+        : error.code === 'ENOENT'
+          ? '找不到 npm，请确认已安装 Node.js 22.14 或更新版本'
+          : '错误码 ' + (code || '未知') + '，请检查能否访问 registry.npmjs.org'
+      throw Error('npm 安装没有完成：' + reason)
     })
     await rm(tarball)
     await inspect({ root, version })
@@ -316,7 +323,7 @@ async function launch(dir) {
     await start(current)
   } catch (error) {
     if (!previous) throw error
-    console.error('CoCut Lab 当前版本启动失败，尝试上一版')
+    console.error('CoCut 当前版本启动失败，尝试上一版')
     await start(previous)
   }
   if (await due(dir)) {
@@ -366,7 +373,7 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
     const result = await main(dirname(launcher), process.argv[2])
     if (result) console.error(JSON.stringify(result))
   } catch (error) {
-    console.error('CoCut Lab:', error.message)
+    console.error('CoCut:', error.message)
     process.exitCode = 1
   }
 }

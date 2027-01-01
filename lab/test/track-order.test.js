@@ -177,7 +177,7 @@ test('无选区整行换序仅更新层次，落盘后 AI 继承，手动与 AI 
   assert.deepEqual(shown(await studio()), order)
 })
 
-test('不能遗漏、重复或虚构轨道，旧版本和旧选区不覆盖换序，后续插入恢复保留位置', async (t) => {
+test('不能遗漏、重复或虚构轨道，旧版本不覆盖换序，较早的引用在新顺序上修改，后续插入恢复保留位置', async (t) => {
   const { project, save } = await fixture(t)
   const { selectionId } = await studioFocus({ project, revision: 1, picks: { graphic: null } })
   for (const ids of [
@@ -194,19 +194,17 @@ test('不能遗漏、重复或虚构轨道，旧版本和旧选区不覆盖换�
   const results = await Promise.allSettled([save(order), save(order)])
   assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1)
   await assert.rejects(save(initial), /版本/)
-  await assert.rejects(
-    commitStudio({
-      project,
-      version: 2,
-      selectionId,
-      edits: [{ id: 'graphic', values: { opacity: 0.9 } }],
-    }),
-    /选区/
-  )
+  const edits = [{ id: 'graphic', values: { opacity: 0.9 } }]
+  await assert.rejects(commitStudio({ project, version: 1, selectionId, edits }), /版本/)
+  // A reference taken before the reorder still names the same clip. Its edit
+  // builds on the reordered version, never on the one it was picked in.
+  const order2 = shown(await studio())
+  assert.equal((await commitStudio({ project, version: 2, selectionId, edits })).version, 3)
+  assert.deepEqual(shown(await studio()), order2)
   const layer = (await studio()).p.clips.find((c) => c.id === 'graphic')
   await submitManual({
     project,
-    version: 2,
+    version: 3,
     gesture: { type: 'insert', asset: layer.asset, track: 'v3', at: 22, from: 0, frames: 16 },
   })
   assert.deepEqual(shown(await studio()), ['a3', 'v1', 'v3', 'title', 'v2', 'sub'])

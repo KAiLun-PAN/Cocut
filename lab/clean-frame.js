@@ -17,7 +17,7 @@ export async function cleanFrame({ p, files, edit = p.edit }, frame, { captions 
       const asset = p.assets.find((a) => a.id === id)
       const path = asset && files.get(asset.file)?.src
       if (!path || (revision != null && revision !== asset.revision)) throw Error('预览素材不可用')
-      return { path, kind: asset.kind }
+      return { path, kind: asset.kind, codec: asset.codec }
     },
   }
   const offset = (c) => (c.from ?? 0) + frame - c.at
@@ -32,6 +32,7 @@ export async function cleanFrame({ p, files, edit = p.edit }, frame, { captions 
   const zoom = active.find((c) => c.track === 'camera')?.metadata?.zoom
   const plan = {
     rate: p.rate,
+    liteScene: edit?.liteScene,
     frames: 1,
     spans: [{ at: 0, from: 0, to: 1 }],
     layers,
@@ -39,7 +40,7 @@ export async function cleanFrame({ p, files, edit = p.edit }, frame, { captions 
     trackOrder: edit?.trackOrder ?? p.trackOrder,
     storyboard: { scenes: [], ...edit?.storyboard, shots: zoom > 1 ? [{ at: 0, frames: 1, zoom }] : [] },
   }
-  const mix = layerGraph(filters(plan, meta), plan, meta, library, { frame, captions })
+  const mix = layerGraph(filters(plan, meta), plan, meta, library, { frame, captions, sceneClips: p.clips })
   const graph = `${mix.graph};${mix.video}${previewScale}[out]`
   const parts = []
   await encode(

@@ -13,11 +13,11 @@ export async function studioPanel(app) {
   if (!job.p || !dir || (await realpath(dir)) !== job.dir) return
   return {
     async selection(project, id) {
-      const selected = await studioSelection()
+      const selected = await studioSelection(id)
       if (
         selected.project !== project ||
         (id && selected.selectionId !== id) ||
-        (!selected.frame && !selected.items.length)
+        (!selected.asset && !selected.frame && !selected.items.length)
       )
         return null
       return {

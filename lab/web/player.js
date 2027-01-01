@@ -1,3 +1,5 @@
+import { sceneLang } from './scene.js'
+import { sceneEngine } from './scene-render.js'
 import { fps, time } from './core.js'
 import { drawTitles, titleState } from './graphics.js'
 
@@ -59,8 +61,23 @@ function liveComposition(p, draft) {
     if (!lanes.has(clip.track)) lanes.set(clip.track, [])
     lanes.get(clip.track).push(row)
   }
+  // A scene bound to an overlay replaces just its visual source. Keep its
+  // track slot and every unrelated native picture, caption and audio clip.
+  const art = source.liteScene ? sceneLang.read(source.liteScene) : null
+  const replaced = new Set(
+    art
+      ? sceneEngine
+          .planes(art, p.clips, fps(p.rate))
+          .filter((g) => g.track !== 'free')
+          .flatMap((g) => g.scenes.filter((s) => s.opts.overlay !== true).map((s) => s.opts.clip))
+      : []
+  )
   for (const clip of p.clips) {
-    if (!['v1', 'v2', 'v3', 'a2', 'a3'].includes(clip.track)) continue
+    if (replaced.has(clip.id)) {
+      if (!lanes.has(clip.track)) lanes.set(clip.track, [])
+      continue
+    }
+    if (!/^[va]\d+$/.test(clip.track)) continue
     const c = clip === target ? { ...clip, ...values } : clip
     if (clip === target && !values.fit && ['x', 'y', 'scale'].some((k) => k in values)) c.fit = 'pip'
     add(c, assets.get(clip.asset))
@@ -78,15 +95,35 @@ function liveComposition(p, draft) {
         : p.soundtrack
   if (file)
     add(
-      { id: 'soundtrack', track: 'soundtrack', at: 0, from: 0, frames: p.frames },
+      {
+        id: 'soundtrack',
+        track: 'soundtrack',
+        at: 0,
+        from: 0,
+        frames: p.frames,
+        gain: (target?.track === 'score' ? values.gain : undefined) ?? edit.musicGain ?? 1,
+      },
       { kind: 'audio', file }
     )
   for (const list of lanes.values()) list.sort((a, b) => a.clip.at - b.clip.at)
-  // The timeline starts with the topmost track. Leave an interleaved slot
-  // above the subtitle plane for its selection outline and drag guides.
-  const visual = ['sub', 'title', 'v3', 'v2', 'v1']
-  const order = [...new Set([...(edit.trackOrder || []), ...visual])].filter((id) => visual.includes(id))
-  const z = Object.fromEntries(order.map((id, i) => [id, (order.length - i) * 2]))
+  // The timeline starts with the topmost track.
+  const visual = (id) => id === 'sub' || id === 'title' || /^v\d+$/.test(id)
+  const order = [...new Set([...(edit.trackOrder || []), 'sub', 'title', 'v1'])].filter(visual)
+  // A drag can create a temporary picture lane before Studio has published
+  // its order. Insert the lane above the nearest lower one, preserving all
+  // existing user-defined positions, including hidden slots.
+  const height = (id) => Number(id.slice(1))
+  for (const id of [...lanes.keys()].filter(visual).sort((a, b) => height(a) - height(b))) {
+    if (order.includes(id)) continue
+    const before = order.findIndex((key) => height(key) < height(id))
+    order.splice(before < 0 ? order.length : before, 0, id)
+  }
+  // Reserve +1 for the persistent V1 canvas, foregrounds and subtitle guides.
+  // A V1-bound or timed scene needs its own +2 slot below the first text
+  // plane, even when the video decoder creates its canvas after the artwork.
+  const z = Object.fromEntries(order.map((id, i) => [id, (order.length - i) * 3]))
+  const text = [z.title, z.sub].filter((n) => n > z.v1)
+  z.free = text.length ? Math.min(...text) - 1 : Math.max(...Object.values(z)) + 2
   return { lanes, edit, rate: fps(p.rate), z }
 }
 
@@ -103,7 +140,20 @@ function liveGeometry(c, zoom) {
     alpha: c.opacity ?? 1,
   }
 }
-export function livePlayer({ stage, titles, media, toast }) {
+
+function drawMedia(ctx, n, box, w, h) {
+  const sourceW = n.videoWidth || n.naturalWidth,
+    sourceH = n.videoHeight || n.naturalHeight
+  if (!(sourceW && sourceH)) return false
+  const fit = (box.cover ? Math.max : Math.min)(w / sourceW, h / sourceH) * box.scale
+  const width = sourceW * fit,
+    height = sourceH * fit
+  ctx.globalAlpha = box.alpha
+  ctx.drawImage(n, (w - width) * box.x, (h - height) * box.y, width, height)
+  return true
+}
+
+export function livePlayer({ stage, titles, media, toast, artwork }) {
   const pool = new Set(),
     urls = new Map(),
     notices = new Set()
@@ -116,7 +166,8 @@ export function livePlayer({ stage, titles, media, toast }) {
     frame = 0,
     playing = false,
     muted = true,
-    primary
+    primary,
+    picture
   let audio,
     serial = 0,
     lastCue,
@@ -140,7 +191,7 @@ export function livePlayer({ stage, titles, media, toast }) {
   function discard(entry) {
     const n = entry.node
     pool.delete(entry)
-    n.onloadedmetadata = n.onloadeddata = n.onerror = null
+    n.onloadedmetadata = n.onloadeddata = n.onseeked = n.onerror = null
     n.pause?.()
     entry.input?.disconnect()
     entry.gain?.disconnect()
@@ -160,12 +211,20 @@ export function livePlayer({ stage, titles, media, toast }) {
       n.playsInline = true
       n.muted = true
       n.onloadedmetadata = () => sync(entry, true)
-      n.onloadeddata = () => n.removeAttribute('poster')
+      n.onloadeddata = () => {
+        n.removeAttribute('poster')
+        if (entry === primary) presentPrimary()
+      }
+      if (entry.track === 'v1')
+        n.onseeked = () => {
+          if (entry === primary) presentPrimary()
+        }
     }
     stage.append(n)
     const fail = () => {
       if (!pool.has(entry)) return
       entry.failed = true
+      if (entry === primary && picture) picture.hidden = true
       if (entry.visible) once(row.file, '无法预览 ' + (row.asset.name || '素材'))
     }
     n.onerror = fail
@@ -183,6 +242,47 @@ export function livePlayer({ stage, titles, media, toast }) {
       )
     }
     return entry
+  }
+
+  // The embedded browser can lose a native video surface when switching
+  // between the live and pre-seeked decoders. Give V1 one persistent display
+  // plane, using the same decoded frame and crop as a frame reference.
+  function presentPrimary() {
+    if (
+      !primary ||
+      primary.failed ||
+      primary.kind !== 'video' ||
+      primary.box.alpha !== 1 ||
+      primary.box.scale < 1
+    ) {
+      if (picture) picture.hidden = true
+      return
+    }
+    const n = primary.node
+    const ready = n.readyState >= 2 && !n.seeking && n.videoWidth && n.videoHeight
+    if (!picture && !ready) return
+    if (!picture) {
+      picture = document.createElement('canvas')
+      picture.dataset.primaryFrame = ''
+      picture.setAttribute('aria-hidden', 'true')
+      Object.assign(picture.style, { inset: 0, width: '100%', height: '100%' })
+      stage.append(picture)
+    }
+    picture.style.zIndex = composition.z.v1 + 1
+    if (!ready) return
+    const ratio = Math.min(1, 1920 / Math.max(project.width, project.height))
+    const w = Math.round(project.width * ratio),
+      h = Math.round(project.height * ratio)
+    if (picture.width !== w) picture.width = w
+    if (picture.height !== h) picture.height = h
+    const ctx = picture.getContext('2d', { alpha: false })
+    try {
+      picture.hidden = !ctx || !drawMedia(ctx, n, primary.box, w, h)
+    } catch (e) {
+      // A decoder reset between readyState and drawImage must not stop the clock.
+      if (e.name !== 'InvalidStateError') throw e
+      picture.hidden = true
+    }
   }
 
   // Native volume is capped at 100%. Only create a Web Audio graph on an
@@ -347,7 +447,11 @@ export function livePlayer({ stage, titles, media, toast }) {
       composition.edit.storyboard.shots?.find((s) => s.at <= frame && frame < s.at + s.frames)?.zoom ?? 1
     // Two slots per active source pre-seek discontinuous cuts. Adjacent shots
     // with contiguous source time share a decoder and do not restart playback.
-    for (const list of composition.lanes.values()) {
+    const main = composition.lanes.get('v1')?.find((r) => r.clip.at <= frame && frame < r.end)
+    const covered = main && (main.clip.opacity ?? 1) === 1 && zoom >= 1
+    for (const [track, list] of composition.lanes) {
+      // The export compositor also omits visual layers behind a full-frame V1.
+      if (covered && composition.z[track] < composition.z.v1) continue
       const row = list.find((r) => r.clip.at <= frame && frame < r.end)
       if (row) place(row, true, zoom)
       const warm = list.find(
@@ -371,7 +475,9 @@ export function livePlayer({ stage, titles, media, toast }) {
         discard(entry)
       }
     }
+    presentPrimary()
     paint()
+    artwork?.(frame, composition.z, p.clips)
   }
   function pause() {
     playing = false
@@ -379,6 +485,8 @@ export function livePlayer({ stage, titles, media, toast }) {
   }
   function reset() {
     pause()
+    picture?.remove()
+    picture = undefined
     for (const entry of pool) discard(entry)
     audio?.close().catch(() => {})
     audio = project = composition = primary = lastEdit = lastCue = undefined
@@ -419,33 +527,73 @@ export function livePlayer({ stage, titles, media, toast }) {
         ctx.fillRect(0, 0, w, h)
         const stack = [...layers, { track: 'title', node: titles }]
         if (subtitles) stack.push({ track: 'sub', node: subtitles })
-        stack.sort((a, b) => scene.z[a.track] - scene.z[b.track])
+        for (const node of stage.querySelectorAll?.('.art-plane') || [])
+          stack.push({ node, z: Number(node.style.zIndex) })
+        stack.sort((a, b) => (a.z ?? scene.z[a.track]) - (b.z ?? scene.z[b.track]))
         for (const { node: n, box } of stack) {
           if (!box) {
-            ctx.globalAlpha = 1
+            ctx.globalAlpha = Number(n.style.opacity || 1)
             ctx.drawImage(n, 0, 0, w, h)
             continue
           }
-          const sourceW = n.videoWidth || n.naturalWidth,
-            sourceH = n.videoHeight || n.naturalHeight
-          if (!(sourceW && sourceH)) return
-          const fit = (box.cover ? Math.max : Math.min)(w / sourceW, h / sourceH) * box.scale
-          const width = sourceW * fit,
-            height = sourceH * fit
-          ctx.globalAlpha = box.alpha
-          ctx.drawImage(n, (w - width) * box.x, (h - height) * box.y, width, height)
+          if (!drawMedia(ctx, n, box, w, h)) return
         }
         return out.toDataURL('image/jpeg', 0.91)
       }
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
   }
-  return { show, pause, reset, currentFrame, snapshot }
+  // Reuse the renderer's measured text, including animated transforms and
+  // subtitle suppression. No text detection on pixels baked into the video.
+  function pickText(x, y) {
+    if (!composition || playing) return
+    const { edit, z, rate } = composition
+    const t = frame / rate
+    const state = titleState(edit, t)
+    if (!state.cue && !state.scene) return
+    const { width, height } = titles
+    const surface = document.createElement('canvas')
+    surface.width = surface.height = 1
+    const ctx = surface.getContext('2d')
+    for (const track of ['sub', 'title'].sort((a, b) => z[b] - z[a])) {
+      const caption = track === 'sub'
+      const item = caption ? state.cue : state.scene
+      if (!item || z[track] < z.v1) continue
+      let hit
+      drawTitles(
+        ctx,
+        t,
+        width,
+        height,
+        edit,
+        state,
+        (_, left, top, w, h, text, size) => {
+          if (x * width < left || x * width > left + w || y * height < top || y * height > top + h) return
+          const line = caption || item.title === text ? -1 : item.lines?.indexOf(text)
+          if (!caption && !(line >= 0) && !item.title?.includes(text)) return
+          hit = {
+            track,
+            cue: caption ? item.id : item.cue,
+            key: line >= 0 ? 'line' + line : 'text',
+            bounds: {
+              x: (left + w / 2) / width,
+              y: (top + h / 2) / height,
+              width: w / width,
+              size: size / height,
+            },
+          }
+        },
+        track
+      )
+      if (hit) return hit
+    }
+  }
+  return { show, pause, reset, currentFrame, snapshot, pickText, depth: () => composition?.z }
 }
 
-// A bin selection is local to the viewer. Its clock and media element never
-// move the composition playhead or change the selection sent to the host.
-export function sourceMonitor({ $, make, setMedia, waveform, icon, toast, restore }) {
+// Keep the bin clock independent. Publish in/out changes on commit, not
+// during playback, metadata loads, or every pointer move.
+export function sourceMonitor({ $, make, setMedia, waveform, icon, toast, restore, onRange }) {
   const root = $('source')
   const surface = $('sourceMedia')
   const slider = $('sourceSeek')
@@ -466,6 +614,7 @@ export function sourceMonitor({ $, make, setMedia, waveform, icon, toast, restor
     const a = first ?? 0,
       b = last ?? frames - 1
     const chosen = !!range(id)
+    if (frames) onRange?.(id, range(id))
     strip.classList.toggle('marked', chosen)
     $('sourceMarkIn').disabled = $('sourceMarkOut').disabled = !frames
     $('sourceMarkIn').setAttribute('aria-pressed', String(first != null))
@@ -605,7 +754,7 @@ export function sourceMonitor({ $, make, setMedia, waveform, icon, toast, restor
       Math.min(node.duration, (Math.round(node.currentTime * rate) + by) / rate)
     )
   }
-  function open(asset, card, rate, muted) {
+  function open(asset, card, rate, muted, restored) {
     if (current?.card === card) return
     close(false)
     const image = asset.kind === 'image'
@@ -691,6 +840,11 @@ export function sourceMonitor({ $, make, setMedia, waveform, icon, toast, restor
           Number.isSafeInteger(asset.frames) && asset.frames > 0
             ? asset.frames
             : Math.max(1, Math.round(node.duration * entry.rate))
+        if (restored?.frames && (restored.from || restored.frames !== entry.frames)) {
+          entry.first = restored.from
+          entry.last = restored.endExclusive - 1
+          node.currentTime = entry.first / entry.rate
+        }
         updateRange()
         slider.max = String(node.duration)
         slider.disabled = false
@@ -720,7 +874,7 @@ export function sourceMonitor({ $, make, setMedia, waveform, icon, toast, restor
     'pointerdown',
     (e) => {
       if (!current || e.button !== 0) return
-      if (e.target.closest('#assets .asset')) return
+      if (e.target.closest('#assets .asset, .library .heading, .inspector, #toggleLibrary, dialog')) return
       if (e.target.closest('#sourceMedia > *, #sourceTrim, .transport button, #timelineResize')) return
       close()
     },

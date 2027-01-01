@@ -28,7 +28,9 @@ body {
   margin: 0;
   display: grid;
   grid-template-rows: 50px minmax(0, 1fr) var(--timeline-height, min(40vh, calc(var(--lane) * 6 + 75px)));
-  height: calc(100dvh - var(--composer-gap, 0px));
+  /* The native composer already floats over the app. Its size must never
+     change the monitor, the transport, or the user's timeline split. */
+  height: 100dvh;
   overflow: hidden;
   min-width: 555px;
 }
@@ -144,14 +146,23 @@ header {
 #log > .row {
   margin-bottom: 10px;
 }
+@font-face {
+  font-family: 'CoCut Futura';
+  src: local('Futura-Medium'), local('Futura Medium');
+  font-weight: 500;
+}
 .brand {
+  font-family: 'CoCut Futura', Futura, 'Futura UI', 'Century Gothic', system-ui, sans-serif;
   font-size: 21px;
-  letter-spacing: -0.65px;
-  font-weight: 680;
-  gap: 7px;
+  line-height: 1;
+  letter-spacing: -0.025em;
+  font-weight: 500;
+  font-synthesis: none;
+  gap: 6px;
 }
 .brand img {
-  width: 27px;
+  width: 25px;
+  height: 25px;
 }
 #project {
   position: absolute;
@@ -182,22 +193,51 @@ input[type='range'] {
   accent-color: var(--hi);
 }
 main {
+  --transport-height: 44px;
+  --panel-inset: clamp(8px, 1vw, 14px);
+  --trim-height: 0px;
+  position: relative;
   display: grid;
-  grid-template-columns: var(--side) minmax(0, 1fr) var(--side);
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   min-height: 0;
 }
+main:has(#source:not([hidden]) #sourceTrim:not([hidden])) {
+  --trim-height: 40px;
+}
 aside {
-  background: var(--panel);
+  position: absolute;
+  top: var(--panel-inset);
+  max-height: calc(100% - var(--transport-height) - var(--trim-height) - 2 * var(--panel-inset));
+  border-radius: 14px;
+  border: 1px solid #ffffff20;
+  background: #1b1b1efc;
+  box-shadow:
+    0 8px 32px #0004,
+    0 2px 6px #0003;
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: #393a44 transparent;
   padding: 10px 18px;
 }
 .library {
-  border-right: 1px solid var(--line);
+  left: var(--panel-inset);
+  width: var(--side);
+  z-index: 10;
   display: flex;
   flex-direction: column;
+}
+aside.inFront {
+  z-index: 20;
+}
+aside :is(.heading, .v2-title, #inspect > .row:first-child) {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+aside :is(.heading, .v2-title, #inspect > .row:first-child):active {
+  cursor: grabbing;
 }
 .heading {
   min-height: 41px;
@@ -328,9 +368,10 @@ aside {
   vertical-align: 1px;
 }
 .viewer {
+  min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) 44px;
+  grid-template-rows: minmax(0, 1fr) var(--transport-height);
   padding: 10px 0 0;
   background: #121214;
 }
@@ -578,7 +619,11 @@ aside {
 .inspector {
   /* Keep dragged media and pointer trails behind the inspector. */
   z-index: 19;
-  border-left: 1px solid var(--line);
+  right: var(--panel-inset);
+  /* Floats over the monitor like the library, at a matching size. */
+  width: max(var(--side), 232px);
+  padding: 16px;
+  overflow-x: hidden;
 }
 #inspect .row {
   gap: 0;
@@ -654,6 +699,34 @@ input[type='color'] {
   padding: 2px;
   height: 30px;
 }
+/* One chevron everywhere. The system arrow is a light control on a dark sheet. */
+select {
+  appearance: none;
+  cursor: pointer;
+  line-height: normal;
+  padding-right: 30px;
+  text-overflow: ellipsis;
+  background: #101116
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath fill='none' stroke='%23c5c7d2' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' d='m3 5 4 4 4-4'/%3E%3C/svg%3E")
+    no-repeat right 10px center / 10px 10px;
+}
+select:hover {
+  border-color: #4b4d5a;
+}
+select option {
+  background: #242428;
+  color: #f0f0f4;
+}
+/* Sizes are typed. The stepper arrows only crowd a dark field. */
+input[type='number'] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
 textarea:focus,
 input:focus,
 select:focus {
@@ -686,9 +759,6 @@ textarea {
 }
 #annotate {
   padding: 6px 10px;
-}
-#copy {
-  color: #b9bdcc;
 }
 aside .meta {
   line-height: 1.6;
@@ -761,6 +831,7 @@ p {
 }
 #scroll {
   overflow: auto;
+  scroll-padding-bottom: var(--composer-gap, 0px);
   container-type: size;
   overflow-anchor: none;
   scrollbar-gutter: stable;
@@ -772,6 +843,14 @@ p {
   position: relative;
   min-height: 100%;
   isolation: isolate;
+}
+/* Only the tail scrolls past the composer. No blank strip when the last
+   track already fits, and the sticky ruler stays with the tracks. */
+#grid::after {
+  content: '';
+  display: block;
+  height: var(--scroll-tail, 0px);
+  pointer-events: none;
 }
 /* Show more rows first, then use spare space for thumbnails and waveforms.
    A temporary drop lane must never push the real rows under the pointer. */
@@ -985,7 +1064,7 @@ dialog textarea {
 }
 #toast {
   position: fixed;
-  bottom: 32px;
+  bottom: max(32px, var(--composer-gap, 0px));
   left: 50%;
   transform: translateX(-50%);
   padding: 12px 18px;
@@ -1043,8 +1122,8 @@ dialog .actions {
   }
 }
 @media (max-height: 680px) {
-  .viewer {
-    grid-template-rows: minmax(0, 1fr) 38px;
+  main {
+    --transport-height: 38px;
   }
 }
 
@@ -1568,4 +1647,506 @@ dialog .actions {
     padding: 3px;
     min-width: 22px;
   }
+}
+
+/* Library visibility and selection never change the monitor's footprint. */
+header .actions {
+  margin-left: auto;
+}
+#toggleLibrary {
+  margin-left: 12px;
+  gap: 5px;
+}
+#toggleLibrary[aria-expanded='true'] {
+  color: white;
+  background: var(--hover);
+}
+#project small {
+  font:
+    11px ui-monospace,
+    monospace;
+  color: var(--muted);
+  margin-left: 8px;
+}
+#inspect > .row:first-child {
+  margin: 0 0 5px;
+  min-width: 0;
+}
+#inspect > .row:first-child b {
+  min-width: 0;
+  display: block;
+}
+body.droppingMedia main {
+  outline: 1px dashed #ffffff88;
+  outline-offset: -4px;
+}
+#inspectorPanel .mixScope {
+  overflow: hidden;
+  background: #65eac30a;
+  border-radius: 6px;
+  padding: 8px 2px;
+  height: 58px;
+  margin-bottom: 16px;
+}
+.mixScope canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.props .fineControl {
+  display: grid;
+  grid-template-columns: 1fr 58px;
+  gap: 4px 5px;
+  align-items: center;
+}
+.props .fineControl:only-child,
+.props .wideControl,
+.props .fineControl:has(input[max='200']) {
+  grid-column: 1/-1;
+}
+.props .fineControl input[type='number'] {
+  margin: 0;
+  padding: 3px 5px;
+  background: #ffffff0a;
+  border-color: transparent;
+  text-align: right;
+  appearance: textfield;
+}
+.props .fineControl input[type='number']:focus {
+  border-color: #ffffff50;
+}
+.fineControl input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.props .fineControl input[type='range'] {
+  grid-column: 1/-1;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+.quickChoices {
+  grid-column: 1/-1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 5px 0;
+}
+.quickChoices button {
+  flex: 1 0 auto;
+  min-height: 26px;
+  border: 1px solid #ffffff1a;
+  border-radius: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.timingFields {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+}
+.timingFields summary {
+  color: #c5c7d2;
+  padding: 10px 0 4px;
+  display: flex;
+  align-items: center;
+}
+#inspectorPanel summary {
+  cursor: pointer;
+  min-height: 34px;
+  list-style: none;
+}
+#inspectorPanel summary::-webkit-details-marker {
+  display: none;
+}
+#inspectorPanel summary::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  flex-shrink: 0;
+  margin-left: auto;
+  margin-right: 5px;
+  border-right: 1px solid var(--ui-label);
+  border-bottom: 1px solid var(--ui-label);
+  transform: rotate(-45deg);
+}
+#inspectorPanel details[open] > summary::after {
+  transform: translateY(-1px) rotate(45deg);
+}
+#inspectorPanel summary:focus-visible {
+  outline: 2px solid var(--v2-blue);
+  outline-offset: 1px;
+  border-radius: var(--ui-radius);
+}
+.occurrences {
+  margin-top: 18px;
+  display: grid;
+  gap: 6px;
+}
+.occurrences button {
+  min-width: 0;
+  justify-content: space-between;
+  background: #ffffff09;
+  font-size: 11px;
+}
+.occurrences button:hover {
+  background: var(--hover);
+}
+@media (max-width: 870px) {
+  #inspectorPanel {
+    padding: 10px;
+  }
+  .props .fineControl {
+    grid-column: 1/-1;
+  }
+}
+
+/* One inspector vocabulary for generated scenes, media and source requests.
+   Layout follows available space, never clip names or source applications. */
+#inspectorPanel {
+  --ui-gap: 12px;
+  --ui-pad: 12px;
+  --ui-height: 34px;
+  --ui-radius: 6px;
+  --ui-line: #ffffff14;
+  --ui-label: #c0c1cb;
+  --ui-input: #ffffff0b;
+  --ui-card: #ffffff06;
+  --ui-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+  container: inspector / inline-size;
+}
+#inspectorPanel :is(select, input, button, textarea):focus-visible {
+  outline: 2px solid #92ceff;
+  outline-offset: 2px;
+}
+#inspectorPanel select {
+  appearance: none;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  height: var(--ui-height);
+  font-size: 12px;
+  line-height: normal;
+  padding: 0 34px 0 10px;
+  cursor: pointer;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius);
+  background: var(--ui-input)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath fill='none' stroke='%23c5c7d2' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' d='m3 5 4 4 4-4'/%3E%3C/svg%3E")
+    no-repeat right 12px center / 10px 10px;
+  text-overflow: ellipsis;
+}
+#inspectorPanel select:hover {
+  border-color: #ffffff40;
+  background-color: #ffffff11;
+}
+#inspectorPanel select option {
+  background: #242428;
+  color: #f0f0f4;
+}
+#inspectorPanel .props select {
+  margin-top: 5px;
+}
+#inspectorPanel .props .fineControl {
+  grid-column: 1/-1;
+  grid-template-columns: minmax(0, 1fr) 66px;
+  gap: 0 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  color: var(--ui-label);
+}
+#inspectorPanel .fineControl input[type='number'] {
+  font: 12px var(--ui-mono);
+  height: 26px;
+  border-radius: 5px;
+  color: var(--fg);
+}
+#inspectorPanel .fields label {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+#inspectorPanel .quickChoices button {
+  min-height: 32px;
+  min-width: 0;
+  flex: 1 0 52px;
+}
+#inspectorPanel .props .fields {
+  gap: 8px;
+}
+#handoff:empty {
+  display: none;
+}
+.sourceRequest {
+  margin-top: 12px;
+  padding: var(--ui-pad);
+  border-radius: 10px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-card);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  font-size: 12px;
+}
+.sourceRequest .row {
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.sourceRequest .row small {
+  padding: 3px 6px;
+  background: #e9bc8012;
+  color: #f1c78d;
+  font-size: 11px;
+  line-height: 1.4;
+  border-radius: 5px;
+}
+.sourceField {
+  display: grid;
+  grid-template-columns: minmax(0, 26%) minmax(0, 1fr);
+  gap: 5px 8px;
+  align-items: center;
+  min-width: 0;
+  color: var(--ui-label);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.sourceStacked {
+  grid-template-columns: minmax(0, 1fr);
+}
+.sourcePicker {
+  position: relative;
+  display: grid;
+  align-items: center;
+  min-height: var(--ui-height);
+  min-width: 0;
+}
+#inspectorPanel .sourcePicker select {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  color: transparent;
+}
+.sourceValue {
+  position: relative;
+  pointer-events: none;
+  padding: 8px 34px 8px 11px;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.copyPick {
+  color: var(--hi);
+  background: var(--ui-input);
+  width: 100%;
+  min-height: var(--ui-height);
+  margin-top: var(--ui-gap);
+  border: 1px solid var(--ui-line);
+  font-size: 12px;
+}
+@container inspector (max-width:255px) {
+  .sourceField {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sourceRequest,
+  .v2-style {
+    --ui-pad: 10px;
+  }
+}
+@media (forced-colors: active) {
+  #inspectorPanel .sourcePicker select {
+    color: CanvasText;
+  }
+  .sourceValue {
+    visibility: hidden;
+  }
+  #inspectorPanel select {
+    appearance: auto;
+    background-image: none;
+    padding-inline: 8px;
+  }
+}
+/* Narrow Codex panes must keep the selection inside the visible monitor. */
+@media (max-width: 554px) {
+  body {
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :root {
+    --name: 88px;
+  }
+  main,
+  header,
+  .timeline,
+  .toolbar,
+  .viewer {
+    min-width: 0;
+  }
+  .toolbar {
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
+    padding-inline: 6px;
+    gap: 10px;
+  }
+  .toolbar .actions {
+    flex-shrink: 0;
+    gap: 1px;
+  }
+  .toolbar .sep {
+    margin: 0 3px;
+  }
+  .toolbar .actions button:has(svg:only-child) {
+    min-width: 27px;
+    padding: 4px;
+  }
+  .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  header,
+  header .actions {
+    gap: 3px;
+  }
+  #toggleLibrary {
+    margin-left: 2px;
+    padding: 4px;
+  }
+  #inspectorPanel {
+    max-width: calc(100% - 2 * var(--panel-inset));
+  }
+  #renderStatus {
+    max-width: 12vw;
+  }
+  [popover] {
+    max-width: calc(100vw - 16px);
+    right: 8px;
+  }
+}
+
+/* The reference bar replaces the idle hint. It reports where a pick went. */
+#tip.replaced {
+  display: none;
+}
+#refBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-left: 8px;
+  padding: 2px 3px 2px 9px;
+  border-radius: 8px;
+  background: #ffffff0d;
+  font-size: 11px;
+  color: #d9dae2;
+}
+#refBar[draggable='true'] {
+  cursor: grab;
+}
+#refBar[draggable='true']:active {
+  cursor: grabbing;
+}
+#refBar > i {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f0c36b;
+}
+#refBar[data-state='sent'] > i {
+  background: #62d7a1;
+}
+#refText {
+  flex: 0 2 auto;
+  min-width: 7em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#refWhere {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+/* Offered by a host that starts the editor as a strip in the conversation. */
+.hostExpand {
+  min-height: 30px;
+  padding: 4px 12px;
+  white-space: nowrap;
+}
+.hostExpand.floating {
+  position: fixed;
+  top: 9px;
+  right: 132px;
+  z-index: 40;
+}
+#refWhere::before {
+  content: '· ';
+}
+#refBar[data-state='sent'] #refWhere {
+  color: #8fe0bb;
+}
+.timeline,
+.toolbar {
+  min-width: 0;
+}
+.toolbar > .actions:first-child {
+  flex: 1 1 0;
+  /* Keep focus rings of the edge buttons. */
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+.toolbar > .actions:first-child > :not(#refBar) {
+  flex: none;
+}
+#refBar {
+  flex: 0 1 auto;
+}
+#refBar button {
+  flex: none;
+}
+#refBar button {
+  min-height: 24px;
+  padding: 2px 8px;
+  gap: 4px;
+  color: var(--fg);
+  background: #ffffff14;
+}
+#refBar button:hover {
+  background: #ffffff26;
+}
+#refBar button svg {
+  width: 13px;
+  height: 13px;
+}
+.copyBox {
+  font:
+    11px/1.5 ui-monospace,
+    monospace;
+  resize: vertical;
+}
+.toolbar > .actions:first-child {
+  min-width: 0;
+}
+@media (max-width: 1100px) {
+  /* The compact transport kept its controls flush against the window edge. */
+  .transport {
+    padding: 0 10px;
+  }
+}
+@media (max-width: 760px) {
+  #refCopy span,
+  #refText {
+    display: none;
+  }
+}
+.exportPlan {
+  min-height: 2.6em;
+  margin: 4px 0 10px;
+}
+#dialogBody label[hidden] {
+  display: none;
 }
