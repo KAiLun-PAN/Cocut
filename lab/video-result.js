@@ -22,7 +22,7 @@ import { z } from 'zod'
 import { plan } from '../lib/edit.js'
 import { encode, inputFlags, inspect, sound } from '../lib/media.js'
 import { editSchema } from '../lib/options.js'
-import { binding, blenderInput, home, save, studio, studioScope } from './studio.js'
+import { binding, blenderInput, home, isSample, save, studio, studioScope } from './studio.js'
 import { browserUrl } from './browser-links.js'
 import { fingerprint } from './writeback.js'
 
@@ -336,9 +336,18 @@ export async function launchLink(input) {
     const { p, dir } = await studio(pinned)
     if (args.project && args.project !== p.id) throw Error('找不到对应工程，请检查工程编号')
     await rememberStudio(p.id, dir)
-    return linkResult({ project: p.id, version: p.version, created: false })
+    return linkResult({
+      project: p.id,
+      version: p.version,
+      created: false,
+      ...(isSample(dir) ? { sample: true, note: sampleNote } : {}),
+    })
   })
 }
+// Hosts can ask for the default project out of habit. Say what it is, so the
+// agent can still switch to the video the conversation is about.
+const sampleNote =
+  'This is the sample film CoCut ships with, not the user’s work. If this conversation has a local video, call cocut_lab_link again with its path and open that instead.'
 async function linkResult(video) {
   const launchUrl = await browserUrl(video.project)
   return {

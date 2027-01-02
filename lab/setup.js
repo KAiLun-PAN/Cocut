@@ -4,20 +4,19 @@ import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { copyFile, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { Library } from '../lib/library.js'
-import { sample } from '../lib/options.js'
 import { createProject, publish } from '../lib/project.js'
-import { populateSample } from '../lib/sample-bin.js'
-import { bind, binding, studio } from './studio.js'
+import { promo, promoEdit } from './promo.js'
+import { bind, binding, isSample, studio } from './studio.js'
 
-async function firstLight(folder) {
+async function createSample(folder) {
   await mkdir(folder, { recursive: true, mode: 0o700 })
   const root = await realpath(folder)
-  const marker = join(root, '.cocut-lab-demo.json')
-  const location = (id) => join(root, 'first-light-' + id, '.cocut', id)
+  const marker = join(root, '.cocut-promo.json')
+  const location = (id) => join(root, 'promo-' + id, '.cocut', id)
   try {
     const { id } = JSON.parse(await readFile(marker, 'utf8'))
     if (typeof id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id))
@@ -28,12 +27,12 @@ async function firstLight(folder) {
   }
 
   const id = randomUUID()
-  const mediaRoot = join(root, 'first-light-' + id)
+  const mediaRoot = join(root, 'promo-' + id)
   const dir = location(id)
-  const source = await sample()
-  const path = join(mediaRoot, 'first-light.mp4')
+  const path = join(mediaRoot, 'CoCut-七问七答.mp4')
   await mkdir(mediaRoot, { mode: 0o700 })
   const controller = new AbortController()
+  const source = { path, name: promo.name }
   const library = new Library({
     id,
     dir,
@@ -45,15 +44,12 @@ async function firstLight(folder) {
   })
   let ready = false
   try {
-    await copyFile(source.path, path, constants.COPYFILE_EXCL)
-    source.path = path
-    source.options = { ...source.options, style: 'captions', music: 'off' }
+    await copyFile(promo.path, path, constants.COPYFILE_EXCL)
     const p = await createProject({ ...source, dir, library, signal: controller.signal })
     p.library = library
-    const layers = await populateSample({ p, source, library })
-    await publish(p, { ...source.options, layers })
+    await publish(p, await promoEdit(library))
     const checked = await studio(dir)
-    if (!checked.p.clips.some((c) => c.type === 'caption')) throw Error('示例字幕缺失')
+    if (!checked.p.clips.some((c) => c.track === 'v2')) throw Error('示例标题缺失')
     await writeFile(marker, JSON.stringify({ id }), { flag: 'wx', mode: 0o600 })
     ready = true
     return { directory: dir, created: true }
@@ -87,11 +83,10 @@ export async function setup(args = []) {
   const reuse = !demo && !explicit && active
   const sampleProject = !explicit && !reuse
   const { directory, created } = sampleProject
-    ? await firstLight(resolve(values.dir || join(homedir(), '.cocut', 'lab-demo')))
+    ? await createSample(resolve(values.dir || join(homedir(), '.cocut', 'lab-demo')))
     : { directory: explicit || active, created: false }
   const { p, dir } = reuse ? await studio(directory) : await bind(directory)
-  const isDemo = basename(dirname(dirname(dir))) === 'first-light-' + p.id
-  return { directory: dir, project: p.id, version: p.version, demo: isDemo, created }
+  return { directory: dir, project: p.id, version: p.version, demo: isSample(dir), created }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

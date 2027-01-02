@@ -11,7 +11,7 @@ description: Open the matching CoCut timeline beside this conversation (native p
 
 ### 同一对话右侧打开
 
-- 用户说「打开 CoCut」、提及 @CoCut 或指定视频继续剪辑时，先确定目标。用 cocut_lab_link 传对应工程 project，首次导入本地视频传 path。只有未指定目标且上下文中没有在剪工程时才传空对象打开默认 Studio。不要拿其他工程替代。
+- 用户说「打开 CoCut」、提及 @CoCut 或指定视频继续剪辑时，先确定目标，按顺序选：对话里已有在剪的工程，传它的 project；否则对话里有用户给的或你生成的本地视频，传 path，有多个时取最新的成片；对话里没有任何视频时，才传空对象打开默认工程。刚装完 CoCut 也按这个顺序。新用户的默认工程是 CoCut 自带的示例宣传片，返回里有 sample: true，不要用它或其他工程代替用户自己的视频。
 - 先用 cocut_lab_link 取得 project 和 launchUrl，同一对话里复用。然后用能让选中内容进入输入框的方式打开。
 - Codex 和豆包：调用 cocut_lab_open。由本地视频创建的工程传 `{"path":"/video/<project>"}`，默认工程不传参数。剪辑台作为当前对话的面板打开，用户选中的片段、帧或画面区域会直接成为输入框里的引用。只有用户明确要浏览器时才用 open_in_codex 打开 launchUrl。
 - Claude 桌面端：用能在浏览器面板（Browser pane）打开网址的工具打开 launchUrl，不要用外部浏览器。选中的内容随下一条消息带入，也可以拖进输入框。只有用户明确要“对话内面板”时才调用 cocut_lab_open。

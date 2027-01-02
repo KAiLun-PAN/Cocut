@@ -26,7 +26,7 @@ const app = process.argv.includes('--app')
 // can show a URL, or tell the user to click one, can open it.
 const instructions =
   'CoCut is an interaction layer, not a creative limit. Make footage, motion graphics, sound and cuts with your own tools and full ability (code, renderers, generators, compositing), at the quality you would deliver anywhere. CoCut is where the user previews the result, points at what to change and exports. Never simplify the work to fit its built-in shapes. ' +
-  'To open the editor (“打开 CoCut”, @CoCut): first get the project with cocut_lab_link (project for an existing timeline, path for a new local video, {} for the default project). Then show it where the user’s picks reach their message box. ' +
+  'To open the editor (“打开 CoCut”, @CoCut): first get the project with cocut_lab_link, choosing in this order. 1. A timeline already open or edited in this conversation: pass its project. 2. Otherwise a local video the user gave, or you made, in this conversation: pass its path, the latest finished one when there are several. 3. Only when the conversation has no video: pass {} for the default project, which for a new user is CoCut’s own sample film. This also holds right after installing. Never show the sample in place of the user’s own video. Then show it where the user’s picks reach their message box. ' +
   (app
     ? 'Codex and Doubao: call cocut_lab_open, with path "/video/<project>" for a project made from a local video and no arguments for the default project. The editor opens as a panel of this conversation and each pick appears in the message box as a reference. Do not open the link in a browser there unless the user asks for the browser. Claude desktop app: open launchUrl in the Browser pane with the browser tool that opens a URL there, never an external browser. Picks travel with the next message, and cocut_lab_open is only for a user who asks for the in-conversation panel. '
     : '') +
@@ -59,7 +59,7 @@ const mcp = new McpServer(
 // descriptions in the user's language. Lead each one with what it does in
 // Chinese, and keep the working details that follow.
 const zh = {
-  cocut_lab_link: ['', '为本地视频或已有工程准备 CoCut 视频剪辑台的入口，不打开窗口。'],
+  cocut_lab_link: ['', '为本地视频或已有工程准备 CoCut 视频剪辑台的入口，不打开窗口。对话里有视频时打开那个视频，没有时才打开默认工程。'],
   cocut_lab_open: [
     '',
     '打开 CoCut 视频剪辑台：在当前对话里显示剪辑面板，用户选中的片段、帧或画面区域会成为引用。',
@@ -102,7 +102,7 @@ if (bound)
     {
       title: '获取 CoCut 工程链接',
       description:
-        'Prepare the editor link for this conversation without opening a window. Pass path for a new local video (optional name and verified blender mapping), only project for an existing editable timeline, or {} for the default project. Returns launchUrl and exact Markdown. To show it: Codex and Doubao call cocut_lab_open so picks appear in the message box, Claude desktop opens launchUrl in its Browser pane, other hosts use their browser pane or hand the Markdown link to the user.',
+        'Prepare the editor link for this conversation without opening a window. Pass path for a new local video (optional name and verified blender mapping), only project for an existing editable timeline, or {} for the default project. When this conversation has a local video of the user’s, or one you made, pass that video and not {}: the default project of a new user is only CoCut’s sample film (sample: true). Returns launchUrl and exact Markdown. To show it: Codex and Doubao call cocut_lab_open so picks appear in the message box, Claude desktop opens launchUrl in its Browser pane, other hosts use their browser pane or hand the Markdown link to the user.',
       inputSchema: linkInput,
       annotations: { destructiveHint: false, openWorldHint: false },
     },

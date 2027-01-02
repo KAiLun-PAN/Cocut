@@ -152,7 +152,7 @@ async function archive(request, release) {
   const hash = line.slice(0, 64)
   if (!/^[a-f0-9]{64}$/.test(hash) || !['  ' + name, ' *' + name].includes(line.slice(64)))
     throw Error('发布的 SHA256 文件无效')
-  const bytes = await download(request, base, 64 * 1024 * 1024, 45_000, true)
+  const bytes = await download(request, base, 64 * 1024 * 1024, 180_000, true)
   if (
     createHash('sha256').update(bytes).digest('hex') !== hash ||
     (asset.digest && asset.digest !== 'sha256:' + hash)

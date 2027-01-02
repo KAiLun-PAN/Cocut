@@ -36,5 +36,8 @@ outputs/
 *.flac
 !scripts/narration.flac
 !examples/first-light.mp4
+!examples/qa/promo.mp4
+!examples/qa/music.m4a
+!examples/qa/sounds/*.m4a
 
 !examples/dawn.mp4

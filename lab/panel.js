@@ -142,7 +142,7 @@ export async function registerLabPanel(mcp) {
       {
         title: 'CoCut',
         description:
-          'Show CoCut as a panel of this conversation. The default way to open the editor in Codex and Doubao: each pick then appears in the message box as a reference. Pass path "/video/<project>" for a project made from a local video, nothing for the default project. In the Claude desktop app open the launchUrl from cocut_lab_link in the Browser pane instead, unless the user asks for the in-conversation panel.',
+          'Show CoCut as a panel of this conversation. The default way to open the editor in Codex and Doubao: each pick then appears in the message box as a reference. Pass path "/video/<project>" for a project made from a local video, nothing for the default project. When this conversation has a local video, open that one, never the default sample. In the Claude desktop app open the launchUrl from cocut_lab_link in the Browser pane instead, unless the user asks for the in-conversation panel.',
         inputSchema: type === 'global' ? { path: videoRoute.optional() } : {},
         _meta: {
           ui: type === 'thread' ? { resourceUri: uri, visibility: ['app'] } : { resourceUri: resultUri },

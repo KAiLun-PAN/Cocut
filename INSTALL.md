@@ -40,8 +40,8 @@ Claude Code 的插件已用其自带校验器检查。Antigravity、Qwen Code、
 ```
 
 3. 读安装结果。每个 Agent 一行，✓ 表示已接入，→ 表示还差一步，✗ 给出失败原因，– 表示未检测到。一家失败不影响其他家。标 → 的如果正是你自己所在的客户端（例如豆包），先用客户端自带的能力把这一步做完：按结果里的命令、参数和环境变量新建本机 STDIO 连接器，名称填 CoCut。客户端不允许你自己添加时，把要填的内容原样交给用户，说明在哪个页面添加，等用户确认后再继续。只接入指定的 Agent 可加 `--agents claude,cursor`，可选 codex、claude、cursor、antigravity、openclaw、qwen、workbuddy、doubao。只要通用配置可加 `--print`。已有的其他 MCP 服务和钩子保持原样，首次改动某个配置文件前会在旁边留一份 `.cocut-backup`。读不懂的配置文件不会被改写。
-4. 检查 `--status` 中的 current.version 和 autoUpdate。若曾手动暂停更新或回退，只有用户明确要求重新启用时才移除 `~/.cocut/lab-desktop/no-auto-update` 并取消 `COCUT_LAB_AUTO_UPDATE=0`。安装不改变已绑定工程。源码版的 runs 和显式指定的 COCUT_LAB_HOME 会沿用。仅在没有绑定时生成可编辑的「山色初晓」。
-5. 重新打开已接入的 Agent。先调用 `cocut_lab_link` 取得工程。Codex 和豆包接着调用 `cocut_lab_open`，由本地视频创建的工程传 `path: "/video/<project>"`，默认工程不传参数，剪辑台作为当前对话的面板打开，选中的内容直接进入输入框。Claude 桌面端在浏览器面板里打开 `launchUrl`。其他客户端有内置浏览窗就在里面打开，没有就把返回的链接原样交给用户。复用当前对话中的同一工程。Codex 用户在 **设置 → Hooks** 审阅 CoCut 的 SessionStart、Stop 和 UserPromptSubmit，或在 CLI 中使用 `/hooks`。不要代替用户设置信任。
+4. 检查 `--status` 中的 current.version 和 autoUpdate。若曾手动暂停更新或回退，只有用户明确要求重新启用时才移除 `~/.cocut/lab-desktop/no-auto-update` 并取消 `COCUT_LAB_AUTO_UPDATE=0`。安装不改变已绑定工程。源码版的 runs 和显式指定的 COCUT_LAB_HOME 会沿用。仅在没有绑定时生成可编辑的示例「CoCut · 七问七答」。
+5. 重新打开已接入的 Agent。先调用 `cocut_lab_link` 取得工程。对话里已有在剪的工程就传 `project`，有用户给的或 Agent 生成的本地视频就传它的 `path`（多个时取最新的成片），打开用户自己的视频。对话里没有任何视频时才传空对象，显示示例。Codex 和豆包接着调用 `cocut_lab_open`，由本地视频创建的工程传 `path: "/video/<project>"`，默认工程不传参数，剪辑台作为当前对话的面板打开，选中的内容直接进入输入框。Claude 桌面端在浏览器面板里打开 `launchUrl`。其他客户端有内置浏览窗就在里面打开，没有就把返回的链接原样交给用户。复用当前对话中的同一工程。Codex 用户在 **设置 → Hooks** 审阅 CoCut 的 SessionStart、Stop 和 UserPromptSubmit，或在 CLI 中使用 `/hooks`。不要代替用户设置信任。
 6. 用户在剪辑台里点选片段、按 Shift 加选或在画面上拖框。时间线上方的引用条显示选中了什么，以及它是已附到输入框、会随下一条消息带入，还是需要复制粘贴。收到带有 project 和 selectionId 的引用后，用 `cocut_lab_selection` 读取，只修改用户要求的内容。再次选择或修改之后，较早的引用仍然可读，片段被删除后才失效。可在「更多」里关闭自动带入。
 7. 交付本轮生成的本地视频时，对每份成片用 `cocut_lab_link` 传绝对路径 path，已有可编辑工程仅传 project，不主动开窗，将工具返回的剪辑入口放在原视频旁。已知 Blender 来源时附上文件、起始帧和帧率。用户拖框后，用 `cocut_lab_selection` 传 project 和 selectionId 读取局部 JPEG、时间、坐标和源帧。只有用户要求修改时才提交，提交前核对版本。[剪辑和引用](lab/README.md)
 
@@ -60,7 +60,7 @@ Claude Code 的插件已用其自带校验器检查。Antigravity、Qwen Code、
 
 把下面这句话发给能运行本机命令的 Agent。请先把当前工作目录切到准备用来剪片的项目。
 
-> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.18.3/INSTALL.md 给这个 Agent 安装可剪，只接当前项目。支持时打开当前对话的可剪面板，用自带样片验证框选片段和画面截图。
+> 按 https://github.com/KAiLun-PAN/Cocut/blob/v0.18.4/INSTALL.md 给这个 Agent 安装可剪，只接当前项目。支持时打开当前对话的可剪面板，用自带样片验证框选片段和画面截图。
 
 ## 安装流程
 
@@ -69,8 +69,8 @@ Claude Code 的插件已用其自带校验器检查。Antigravity、Qwen Code、
 3. 在当前项目中选择一行注册命令。只有在用户要求自动跟随时才加 `--follow-workspace .`。它写入项目级的提交钩子。由用户在客户端审核信任。不要替用户信任、发送对话或打开额外权限。
 
 ```sh
-dir="$HOME/.cocut/versions/v0.18.3"
-npm install --prefix "$dir" --no-save --no-package-lock --no-audit --no-fund github:KAiLun-PAN/Cocut#v0.18.3
+dir="$HOME/.cocut/versions/v0.18.4"
+npm install --prefix "$dir" --no-save --no-package-lock --no-audit --no-fund github:KAiLun-PAN/Cocut#v0.18.4
 cli="$dir/node_modules/@kailun-pan/cocut/bin/cocut.js"
 node "$cli" doctor
 ```
@@ -108,6 +108,6 @@ node "$cli" doctor
 
 ## English
 
-> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.18.3/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify a group of clips and a cropped frame with the bundled sample.
+> Install Cocut for this agent using https://github.com/KAiLun-PAN/Cocut/blob/v0.18.4/INSTALL.md. Limit media to this project. Open the in-chat editor where available and verify a group of clips and a cropped frame with the bundled sample.
 
 Use the stable installation above, then choose the row for the active client. Omit `--follow-workspace .` unless the user wants a project submit hook. Preserve existing registrations and leave host trust decisions to the user. Reconnect, list the tools and open `swarm_studio`, or use `swarm_open` with `demo` and `multitrack` both true. Confirm two selected sample clips through `swarm_selection` before claiming live integration. See the [MCP guide](docs/mcp.md) for scope and client differences.

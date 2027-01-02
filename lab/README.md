@@ -4,9 +4,9 @@ AI 可以用自己的工具完成剪辑、动效或混音。Lab 把可预览的�
 
 ## 开始试剪
 
-按[安装说明](../INSTALL.md#cocut-lab)安装。已在源码目录运行过 `npm ci` 时，可直接执行 `node lab/install.js`，它会接入本机检测到的 Codex、Claude Code、Cursor、Antigravity、Qwen Code、WorkBuddy 和 OpenClaw，并给出豆包和其他客户端要填的配置。首次会生成一个带主画面、字幕、图文、音乐和音效的可编辑工程。再次运行保留已绑定工程。不接入任何 Agent 时执行 `node lab/setup.js`，再运行 `node lab/standalone.js`，打开终端输出的本机网址。
+按[安装说明](../INSTALL.md#cocut-lab)安装。已在源码目录运行过 `npm ci` 时，可直接执行 `node lab/install.js`，它会接入本机检测到的 Codex、Claude Code、Cursor、Antigravity、Qwen Code、WorkBuddy 和 OpenClaw，并给出豆包和其他客户端要填的配置。首次会生成示例「CoCut · 七问七答」，一支 40 秒的宣传片，镜头、标题、配乐和音效各自独立，可以直接改。再次运行保留已绑定工程。不接入任何 Agent 时执行 `node lab/setup.js`，再运行 `node lab/standalone.js`，打开终端输出的本机网址。
 
-用 `cocut_lab_link` 准备工程，已有工程只传 project，新视频传 path，无指定工程时传空对象。这个工具在所有接入方式下都可用。Codex 和豆包接着调用 `cocut_lab_open`，剪辑台作为当前对话的面板打开，选中的内容直接进入输入框。Claude 桌面端在浏览器面板里打开返回的 launchUrl。其他客户端有内置浏览窗就在里面打开，没有就把返回的 Markdown 链接交给用户。
+用 `cocut_lab_link` 准备工程，已有工程只传 project，对话里有本地视频就传它的 path，没有任何视频时才传空对象，打开默认工程。这个工具在所有接入方式下都可用。Codex 和豆包接着调用 `cocut_lab_open`，剪辑台作为当前对话的面板打开，选中的内容直接进入输入框。Claude 桌面端在浏览器面板里打开返回的 launchUrl。其他客户端有内置浏览窗就在里面打开，没有就把返回的 Markdown 链接交给用户。
 
 ### 把选中的内容带进对话
 

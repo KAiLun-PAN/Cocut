@@ -67,6 +67,12 @@ export async function save(path, data) {
   await writeFile(tmp, JSON.stringify(data), { mode: 0o600, flag: 'wx' })
   await rename(tmp, path)
 }
+// The folder setup.js makes for the sample. Earlier releases named theirs
+// first-light.
+export function isSample(dir) {
+  const folder = basename(dirname(dirname(dir)))
+  return folder === 'promo-' + basename(dir) || folder === 'first-light-' + basename(dir)
+}
 export async function binding() {
   if (studioScope.getStore()) return studioScope.getStore()
   if (process.env.COCUT_STUDIO_PROJECT) return resolve(process.env.COCUT_STUDIO_PROJECT)
